@@ -2,7 +2,7 @@
 
 [Русская версия](README.ru.md) · [Wiring diagram](wiring.svg) · [Relay connections](wiring-relay.svg) · [Enclosure models](STL/)
 
-This project aims to let you control any custom liquid cooling system from Control Center using an ESP32. The ESP32 receives commands over Bluetooth Low Energy (BLE) and drives the pump, radiator fans and enclosure fan. The reference build uses a 12 V pump and fans that support PWM on their power lines. Check your hardware before connecting a different cooling system.
+This project aims to let you control any custom liquid cooling system from [Control Center](https://github.com/aspidovss/open-uniwill-cc) using an ESP32. The ESP32 receives commands over Bluetooth Low Energy (BLE) and drives the pump, radiator fans and enclosure fan. The reference build uses a 12 V pump and fans that support PWM on their power lines. Check your hardware before connecting a different cooling system.
 
 **For the original Control Center, use the [Legacy branch](https://github.com/aspidovss/esp32-custom-water-cooling/tree/Legacy).** It emulates the XMG OASIS Mk1 profile. Compatibility with the original Windows application has not yet been confirmed on physical hardware.
 
