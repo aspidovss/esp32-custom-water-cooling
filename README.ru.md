@@ -1,5 +1,7 @@
 # CWC1.0 · Standard 1.3.0
 
+[Legacy 1.4.0 для Mk1](README-Legacy.md) · [Схема подключения помпы](wiring-pump.svg)
+
 [English](README.md) · [Для оригинального Control Center используйте ветку Legacy](https://github.com/aspidovss/esp32-custom-water-cooling/tree/Legacy)
 
 ## Веб-интерфейс · 1.3.0

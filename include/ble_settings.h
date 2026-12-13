@@ -1,5 +1,5 @@
 #pragma once
-// No plaintext credentials or packet payloads in diagnostics.
+// Shared by both profiles. No plaintext credentials or packet payloads in diagnostics.
 BLEServer *bleServer;
 std::atomic<uint32_t> received{0}, dropped{0};
 uint32_t sent, rejected, lastRx;
@@ -20,7 +20,11 @@ uint32_t wifiOwner;
 void clearSession() {
     transfer={};
     wifiOwner=0;
+#if CWC_LEGACY
+    pendingColor=0;
+#else
     authorized=pendingChallenge=false;
+#endif
 }
 
 void resetBle() {
@@ -51,8 +55,11 @@ void bleRoutes() {
         s+=",\"rx\":"+String(received.load())+",\"tx\":"+String(sent);
         s+=",\"dropped\":"+String(dropped.load())+",\"rejected\":"+String(rejected);
         s+=",\"opcode\":"+String(lastOpcode)+",\"age\":"+String(lastRx?(millis()-lastRx)/1000:0);
+#if CWC_LEGACY
+        s+=",\"profile\":\"Mk1\"";
+#else
         s+=",\"profile\":\"CWC\",\"authorized\":"+String(linked && authorized);
-
+#endif
         web.send(200,"application/json",s+"}");
     });
     web.on("/api/ble",HTTP_POST,[](){

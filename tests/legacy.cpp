@@ -8,7 +8,7 @@ namespace config { constexpr unsigned radiatorMinimum=50; }
 struct Packet { uint32_t session; uint8_t size, data[20]; };
 struct Fan { bool ready, on; uint8_t target; } radiator{true,false,70};
 bool occupied[21],pumpOn;
-uint8_t learningSlot,notification[20];
+uint8_t pendingColor,learningSlot,notification[20];
 size_t length;
 void setPump(bool on) { pumpOn=on; }
 void setFan(Fan &fan,bool on) { fan.on=on; }
@@ -26,7 +26,7 @@ void send(uint8_t cmd,uint8_t en=0,uint8_t a=0,uint8_t b=0,uint8_t c=0) {
 int main() {
     Packet sw={1,2,{'s','w'}};
     processPacket(sw);
-    assert(length==20 && !memcmp(notification,"MCU F/W Version: 1.1",20));
+    assert(length==20 && !memcmp(notification,"MCU F/W Version: 1.2",20));
     send(0x32);
     assert(length==5 && notification[3]==0);
     for (int v=0;v<=3;v++) {

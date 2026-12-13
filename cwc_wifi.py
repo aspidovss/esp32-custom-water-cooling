@@ -56,10 +56,11 @@ async def main():
     from bleak import BleakClient, BleakScanner
     parser = argparse.ArgumentParser()
     parser.add_argument("--scan", action="store_true", help="Only scan, never connect")
+    parser.add_argument("--legacy", action="store_true", help="Select CoolingSystem LCT21001")
     parser.add_argument("--client-only", action="store_true", help="Disable the AP after successful join")
     parser.add_argument("--address", help="Select one BLE address when multiple boards are visible")
     args = parser.parse_args()
-    name = "CWC1.0"
+    name = "CoolingSystem LCT21001" if args.legacy else "CWC1.0"
     if not args.scan:
         key = getpass.getpass("BLE key (16 ASCII): ").encode("ascii")
         ssid = input("Wi-Fi SSID: ")
@@ -67,7 +68,7 @@ async def main():
     found = {}
     def observe(device, adv):
         names = (adv.local_name, device.name)
-        if name in names:
+        if name in names or (args.scan and ("CoolingSystem LCT21001" in names or "CWC1.0" in names)):
             if not args.address or device.address.lower() == args.address.lower():
                 found[device.address] = device
                 if args.scan and device.address not in shown:

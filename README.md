@@ -15,6 +15,10 @@ This project aims to let you control any custom liquid cooling system from [Cont
 
 The protocol information used in this project was obtained by reverse engineering the original liquid cooling controller firmware. This is an independent project. Parts of this repository, including portions of the source code, were generated with AI. **All documentation was generated with AI.**
 
+## Legacy 1.4.0
+
+For the Mk1 profile, see the [Legacy installation guide](README-Legacy.md) and [pump wiring diagram](wiring-pump.svg). The Legacy firmware adds relay or MOSFET PWM selection and a configurable pump minimum. Use the [Legacy USB image](firmware/cooler-legacy.bin) for initial installation and the [Legacy OTA image](firmware/cooler-legacy-ota.bin) for updates within Legacy.
+
 ## What the controller does
 
 - Switches the pump on and off through a relay. The pump runs at its supply voltage.

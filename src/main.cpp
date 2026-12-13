@@ -24,7 +24,7 @@
 #define CWC_LEGACY 0
 #endif
 #if CWC_LEGACY
-#define CWC_VERSION "1.1.0-legacy"
+#define CWC_VERSION "1.4.0-legacy"
 #else
 #define CWC_VERSION "1.3.0"
 #include <mbedtls/base64.h>
@@ -76,6 +76,18 @@ struct Fan {
 Fan radiator(config::fanPwm, 0, config::fanPwmInverted, config::radiatorMinimum, config::radiatorDefault);
 Fan enclosure(config::casePwm, 1, config::casePwmInverted, config::caseMinimum, config::caseDefault);
 
+#if CWC_LEGACY
+Fan pumpDrive(config::pumpPwm, 4, config::pumpPwmInverted, config::pumpMinimum, 100);
+bool pumpMosfet = false;
+bool savePumpPwm(uint8_t minimum, uint8_t target) {
+    const uint16_t settings = (uint16_t(minimum) << 8) | target;
+    if (!storageReady || storage.putUShort("pumpPwmCfg", settings) != sizeof(settings)) return false;
+    pumpDrive.minimum = minimum;
+    pumpDrive.target = target;
+    return true;
+}
+
+#endif
 bool occupied[config::irSlots] = {};
 uint8_t learningSlot = 0;
 uint32_t learnStarted = 0;
@@ -104,11 +116,6 @@ void setRelay(uint8_t pin, bool activeLow, bool on) {
 void initRelay(uint8_t pin, bool activeLow) {
     setRelay(pin, activeLow, false);
     pinMode(pin, OUTPUT);
-}
-
-void setPump(bool on) {
-    pumpOn = on;
-    setRelay(config::pumpRelay, config::pumpRelayActiveLow, on);
 }
 
 void writePwm(Fan &fan, uint8_t percent) {
@@ -161,6 +168,28 @@ void updateFan(Fan &fan, uint32_t now) {
     }
     writePwm(fan, 100 - ((100 - target) * rampElapsed) / config::fanRampMs);
 }
+
+#if CWC_LEGACY
+bool setPump(bool on) {
+    if (pumpMosfet) {
+        setRelay(config::pumpRelay, config::pumpRelayActiveLow, false);
+        if (on && !pumpDrive.ready) return false;
+        setFan(pumpDrive, on);
+    } else {
+        setFan(pumpDrive, false);
+        setRelay(config::pumpRelay, config::pumpRelayActiveLow, on);
+    }
+    pumpOn = on;
+    return true;
+}
+
+#else
+void setPump(bool on) {
+    pumpOn = on;
+    setRelay(config::pumpRelay, config::pumpRelayActiveLow, on);
+}
+
+#endif
 
 bool oledReady = false;
 uint8_t panelSelection = 0;
@@ -438,8 +467,12 @@ const char *execute(const String &command) {
         return nullptr;
     }
     if (command == "pump on" || command == "pump off") {
+#if CWC_LEGACY
+        return setPump(command == "pump on") ? nullptr : "pwm";
+#else
         setPump(command == "pump on");
         return nullptr;
+#endif
     }
     if (command == "fans on" || command == "fans off" ||
         command == "case on" || command == "case off") {
@@ -451,6 +484,30 @@ const char *execute(const String &command) {
     }
 
     uint8_t value;
+#if CWC_LEGACY
+    if (command == "pump mode relay" || command == "pump mode mosfet") {
+        const bool next = command.endsWith("mosfet");
+        if (next == pumpMosfet) return nullptr;
+        if (pumpOn) return "pumpRunning";
+        if (next && !pumpDrive.ready) return "pwm";
+        if (!storageReady || storage.putBool("pumpMosfet", next) != 1) return "storage";
+        setPump(false);
+        pumpMosfet = next;
+        return nullptr;
+    }
+    if (command.startsWith("pumpmin ") && parseNumber(command.substring(8), 100, value)) {
+        if (!pumpMosfet || !pumpDrive.ready) return "pwm";
+        if (!value) return "pumpRange";
+        if (pumpDrive.minimum == value) return nullptr;
+        return savePumpPwm(value, max(value, pumpDrive.target)) ? nullptr : "storage";
+    }
+    if (command.startsWith("pumppwm ") && parseNumber(command.substring(8), 100, value)) {
+        if (!pumpMosfet || !pumpDrive.ready) return "pwm";
+        if (value < pumpDrive.minimum) return "pumpRange";
+        if (pumpDrive.target == value) return nullptr;
+        return savePumpPwm(pumpDrive.minimum, value) ? nullptr : "storage";
+    }
+#endif
     if ((command.startsWith("pwm ") && parseNumber(command.substring(4), 100, value)) ||
         (command.startsWith("casepwm ") && parseNumber(command.substring(8), 100, value))) {
         Fan &fan = command.startsWith("pwm ") ? radiator : enclosure;
@@ -484,6 +541,13 @@ String statusJson() {
     json += String(",\"bleConnected\":") + ((connection.load() & 1) ? "true" : "false");
     json += ",\"pump\":";
     json += pumpOn ? "true" : "false";
+#if CWC_LEGACY
+    json += pumpMosfet ? ",\"pumpMode\":\"mosfet\"" : ",\"pumpMode\":\"relay\"";
+    json += ",\"pumpPwm\":" + String(pumpDrive.target);
+    json += ",\"pumpApplied\":" + String(pumpDrive.applied);
+    json += ",\"pumpMinimum\":" + String(pumpDrive.minimum);
+    json += pumpDrive.ready ? ",\"pumpPwmReady\":true" : ",\"pumpPwmReady\":false";
+#endif
     json += ",\"fans\":";
     json += radiator.on ? "true" : "false";
     json += ",\"pwm\":";
@@ -570,11 +634,26 @@ void setup() {
     }
     initFan(radiator);
     initFan(enclosure);
+#if CWC_LEGACY
+    initFan(pumpDrive);
+#endif
     if (!emulation) initPanel();
 
     Serial.begin(115200);
     Serial.printf("\nCooler mode: %s\n", emulation ? "emulation" : "hardware");
     storageReady = storage.begin("cooler", false);
+#if CWC_LEGACY
+    if (storageReady) {
+        pumpMosfet = storage.getBool("pumpMosfet", false);
+        const uint16_t settings = storage.getUShort("pumpPwmCfg", (uint16_t(config::pumpMinimum) << 8) | 100);
+        const uint8_t minimum = settings >> 8;
+        const uint8_t target = settings & 0xFF;
+        if (minimum >= 1 && minimum <= target && target <= 100) {
+            pumpDrive.minimum = minimum;
+            pumpDrive.target = target;
+        }
+    }
+#endif
     if (storageReady) {
         const uint32_t simulationMask = emulation ? simulationSlots() : 0;
         for (uint8_t i = 0; i < config::irSlots; ++i) {
@@ -607,9 +686,7 @@ void setup() {
     Serial.printf("CWC " CWC_VERSION " Web user: admin\nAccess key: %s\n", accessKey);
 #endif
     startWeb();
-#if !CWC_LEGACY
     bleRoutes();
-#endif
     initDevice();
     if (config::enableBluetooth) {
         startBluetooth();
@@ -625,6 +702,9 @@ void loop() {
     const uint32_t now = millis();
     updateFan(radiator, now);
     updateFan(enclosure, now);
+#if CWC_LEGACY
+    updateFan(pumpDrive, now);
+#endif
     updatePanel(now);
     updateIr();
 #if !CWC_LEGACY

@@ -18,18 +18,24 @@ input{vertical-align:middle;max-width:50vw}button:disabled{opacity:.5}#notice{mi
 .remote .key:disabled{cursor:default}.ir-controls{display:flex;flex-wrap:wrap;gap:.45rem 1rem;align-items:center}.ir-controls input[type=number]{width:5rem;font:inherit}.ir-controls [hidden]{display:none}
 #ir{min-height:1.5em}
 </style></head>
-)HTML"
-#if !CWC_LEGACY
-R"HTML(<body><main><a href="/settings">Настройки Wi-Fi и обновление · CWC 1.2.0</a>
-)HTML"
-#else
-R"HTML(<body><main><a href="/settings">Настройки Wi-Fi и обновление · CWC 1.1.0</a>
-)HTML"
-#endif
-R"HTML(<h1>Контроллер охлаждения</h1>
+<body><main><a href="/settings">Настройки Wi-Fi и обновление · CWC 1.4.0 Legacy</a>
+<h1>Контроллер охлаждения</h1>
 <p id="mode" role="status">Подключение…</p>
 <section><h2>Помпа</h2><p id="pump">Подключение…</p>
-<button data-command="pump on">Включить</button><button data-command="pump off">Выключить</button></section>
+<button data-command="pump on">Включить</button><button data-command="pump off">Выключить</button>
+<p><label>Режим управления помпой <select id="pumpMode">
+<option value="relay">Реле</option>
+<option value="mosfet">MOSFET PWM</option>
+</select></label></p>
+<small>Выключите помпу перед сменой режима. Используйте ШИМ только с совместимой помпой.</small>
+<div id="pumpControls" hidden>
+<p><label>Минимальный ШИМ (%) <input id="pumpMinimum" type="number" min="1" max="100" step="1" required></label>
+<button id="pumpMinimumApply">Сохранить минимум</button></p>
+<p><label>PWM <input id="pumpPwm" type="range" min="70" max="100" value="100">
+<output id="pumpValue" for="pumpPwm">100%</output></label>
+<button id="pumpApply">Применить</button>
+<span id="pumpApplied"></span></p></div></section>
+
 <section><h2>Вентиляторы СЖО</h2><p id="fans">Подключение…</p>
 <button data-command="fans on">Подать питание</button><button data-command="fans off">Отключить питание</button>
 <p><label>ШИМ <input id="pwm" type="range" min="0" max="100" value="0">
@@ -85,7 +91,9 @@ const keyButtons = keys.map(([face, name, color, ink], index) => {
   byId('remote').append(button);
   return {button, mark};
 });
-const errors = {empty:'В этой ячейке нет команды.', learning:'Сначала дождитесь окончания записи.',
+const errors = {
+  pumpRunning:'Выключите помпу перед сменой режима.',
+  pumpRange:'Выберите ШИМ в допустимом диапазоне.',empty:'В этой ячейке нет команды.', learning:'Сначала дождитесь окончания записи.',
   storage:'Хранилище недоступно.', pwm:'Выход ШИМ недоступен.', idle:'Сначала выберите клавишу для записи.',
   sending:'Дождитесь окончания передачи или нажмите «Остановить».',
   irrange:'Укажите 1–50 кадров или 0,1–10 секунд и паузу 30–500 мс.'};
@@ -94,6 +102,16 @@ function render(state) {
   if (state.legacy) byId('mode').textContent += ' · Legacy Mk1 · BLE без ключа';
   byId('mode').textContent += state.bleConnected ? ' · BLE подключено' : ' · BLE без подключения';
   byId('pump').textContent = state.pump ? 'Включена' : 'Выключена';
+  byId('pumpMode').value = state.pumpMode;
+  byId('pumpMode').disabled = state.pump || !state.pumpPwmReady;
+  byId('pumpControls').hidden = state.pumpMode !== 'mosfet';
+  byId('pumpPwm').min = state.pumpMinimum;
+  if (!editing.has('pumpMinimum')) byId('pumpMinimum').value = state.pumpMinimum;
+  if (!editing.has('pumpPwm')) {
+    byId('pumpPwm').value = state.pumpPwm;
+    byId('pumpValue').textContent = state.pumpPwm + '%';
+  }
+  byId('pumpApplied').textContent = 'Фактически ' + state.pumpApplied + '%';
   renderFan('fans', 'pwm', 'value', state.fans, state.applied, state.pwm, state.minPwm);
   renderFan('caseFan', 'casePwm', 'caseValue', state.caseFan, state.caseApplied, state.casePwm, state.caseMinPwm);
   irState = state;
@@ -188,6 +206,19 @@ function bindSlider(input, output, apply, command) {
     request(command + ' ' + byId(input).value);
   };
 }
+byId('pumpMode').onchange = () => {
+  editing.delete('pumpPwm');
+  request('pump mode ' + byId('pumpMode').value);
+};
+byId('pumpMinimum').oninput = () => editing.add('pumpMinimum');
+byId('pumpMinimumApply').onclick = () => {
+  const minimum = byId('pumpMinimum');
+  if (!minimum.reportValidity()) return;
+  editing.delete('pumpMinimum');
+  editing.delete('pumpPwm');
+  request('pumpmin ' + minimum.valueAsNumber);
+};
+bindSlider('pumpPwm', 'pumpValue', 'pumpApply', 'pumppwm');
 bindSlider('pwm', 'value', 'apply', 'pwm');
 bindSlider('casePwm', 'caseValue', 'caseApply', 'casepwm');
 byId('record').onchange = renderRemote;

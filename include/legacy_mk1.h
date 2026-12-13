@@ -1,6 +1,6 @@
 #pragma once
 // Only the Mk1 protocol is exposed without authentication. No CWC admin commands.
-uint8_t pendingColor = 0;
+
 
 constexpr uint8_t legacyDuty(unsigned speed) {
     return speed == 0 ? 0 : config::radiatorMinimum +
@@ -31,7 +31,7 @@ uint8_t nearestColor(int r, int g, int b) {
 void processPacket(Packet &packet) {
     const auto p=packet.data;
     if (packet.size==2 && !memcmp(p,"sw",2)) {
-        uint8_t version[]="MCU F/W Version: 1.1";
+        uint8_t version[]="MCU F/W Version: 1.2";
         notifyCwc(version,sizeof(version)-1);
         return;
     }

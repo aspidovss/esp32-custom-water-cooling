@@ -47,3 +47,5 @@ Reference implementation [cwc_wifi.py](cwc_wifi.py), functions encode_profile an
 - Check no remembered key, wrong key, a custom key, reset to Access key and client reconnect after a firmware restart. During web BLE reset verify that pump and fan outputs remain unchanged.
 - Test a Cyrillic SSID, 32-byte SSID, 63-byte password, open network, bad tag, stale nonce, reordered fragments and a wrong router password. Check the old profile survives failure and the new one survives a normal reboot.
 - Retest Standard 1.1, original Mk1 and Mk2. The tests in tests/test_wifi.py exercise a simulated responder. Physical Windows and ESP32 acceptance testing remains necessary.
+
+For the read-only pump PWM status extension in CWC Legacy 1.4.0, see the [Legacy pump setup guide](README-Legacy.md#данные-для-ouwcc). The stock Mk1 connection continues to use its original commands.
