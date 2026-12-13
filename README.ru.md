@@ -1,12 +1,20 @@
-# CWC Legacy 1.1.0 · ESP32
+# CWC1.0 · Standard 1.2.0
 
-Эта ветка добавляет сборку для штатного профиля XMG OASIS Mk1 в [Open Uniwill Control Center](https://github.com/aspidovss/open-uniwill-cc). В поиске Bluetooth выберите **CoolingSystem LCT21001**. Для первого перехода используйте USB. Управление охлаждением по BLE открыто для устройств поблизости.
+[English](README.md) · [Для оригинального Control Center используйте ветку Legacy](https://github.com/aspidovss/esp32-custom-water-cooling/tree/Legacy)
 
-**[Установка и ограничения Legacy](README-Legacy.md)** · [USB](firmware/cooler-legacy.bin) · [OTA только для Legacy](firmware/cooler-legacy-ota.bin) · [Стандартная ветка main](https://github.com/aspidovss/esp32-custom-water-cooling/tree/main)
+## Bluetooth и Wi-Fi · 1.2.0
 
-Ниже приведены общая схема подключения и документация стандартной версии. Команды BLE из CWC1.0.md и cwc_probe.py относятся только к Standard.
+Откройте /settings → «Bluetooth · диагностика». Здесь видны состояние соединения, работа объявлений и счётчики. «Разорвать соединение» отключает клиента и очищает счётчики. «Сбросить Bluetooth» дополнительно удаляет отдельный ключ BLE и возвращает Access key. Помпа, вентиляторы и сохранённая сеть не меняются. Запись об устройстве на ноутбуке удаляется отдельно.
 
-# CWC1.0 · Прошивка 1.1.0
+Закройте остальные BLE-клиенты. Для Windows выполните команды по одной. Последнюю команду используйте только для записи новой сети. Скрипт запросит ключ и пароль без вывода на экран.
+
+~~~powershell
+python -m pip install bleak cryptography
+python .\cwc_wifi.py --scan
+python .\cwc_wifi.py
+~~~
+
+[Инструкция разработчику OUWCC](OUWCC-1.2.md)
 
 **Подключение кастомных внешних СЖО для [ControlCenter](https://github.com/aspidovss/open-uniwill-cc) документация и часть кода сгенерированы ИИ**
 

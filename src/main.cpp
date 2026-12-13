@@ -3,6 +3,8 @@
 #include <BLE2902.h>
 #include <atomic>
 #include <mbedtls/md.h>
+#include <mbedtls/gcm.h>
+#include <mbedtls/platform_util.h>
 #include <IRrecv.h>
 #include <IRsend.h>
 #include <IRutils.h>
@@ -24,7 +26,7 @@
 #if CWC_LEGACY
 #define CWC_VERSION "1.1.0-legacy"
 #else
-#define CWC_VERSION "1.1.0"
+#define CWC_VERSION "1.2.0"
 #endif
 extern "C" bool verifyRollbackLater() { return true; }
 #include "web_ui.h"
@@ -582,6 +584,9 @@ void setup() {
 
     Serial.printf("CWC " CWC_VERSION " Web user: admin\nAccess key: %s\n", accessKey);
     startWeb();
+#if !CWC_LEGACY
+    bleRoutes();
+#endif
     initDevice();
     if (config::enableBluetooth) {
         startBluetooth();
