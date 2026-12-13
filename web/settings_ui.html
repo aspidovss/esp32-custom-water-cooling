@@ -46,9 +46,22 @@ summary{cursor:pointer;color:#076c69;padding:.6rem 0}#loginForm label{display:bl
 <button id="bleReset">[[Reset Bluetooth||Сбросить Bluetooth]]</button>
 <small>[[Reset restores the original BLE access key, clears counters and disconnects the client. Cooling, Wi-Fi, web credentials and IR recordings stay unchanged. The client may reconnect.||Сброс вернёт исходный Access key для BLE и очистит счётчики. Подключение прервётся. Помпа, вентиляторы, Wi-Fi, веб-пароль и ИК-записи сохранятся. Клиент может подключиться повторно.]]</small>
 </details></section>
+<section><h2>[[Fan PWM ranges||Диапазоны ШИМ вентиляторов]]</h2>
+<small>[[Set the minimum and maximum from 1 to 100%. The maximum also limits startup. Verify that every fan starts and runs reliably at these settings.||Задайте минимум и максимум от 1 до 100%. Максимум действует и при запуске. Проверьте запуск и устойчивую работу всех вентиляторов.]]</small>
+<fieldset><legend>[[Radiator fans||Вентиляторы СЖО]]</legend>
+<label>Min (%) <input id="radMin" type="number" min="1" max="100" required></label>
+<label>Max (%) <input id="radMax" type="number" min="1" max="100" required></label>
+<button id="radSave">[[Save range||Сохранить диапазон]]</button>
+<output id="radStatus"></output></fieldset>
+<fieldset><legend>[[Enclosure fan||Кулер корпуса]]</legend>
+<label>Min (%) <input id="caseMin" type="number" min="1" max="100" required></label>
+<label>Max (%) <input id="caseMax" type="number" min="1" max="100" required></label>
+<button id="caseSave">[[Save range||Сохранить диапазон]]</button>
+<output id="caseStatus"></output></fieldset>
+</section>
 <section><h2>[[Firmware update||Обновление прошивки]]</h2>
 <p id="variant"></p><input type="file" id="image" accept=".bin" aria-label="[[OTA image||Файл OTA]]">
-<small>[[Uploading starts the pump and both fan groups at full power. Reboot briefly interrupts cooling. Fill the loop and remove the heat load first. Keep power connected.||При загрузке включатся помпа и оба канала обдува на 100%. При перезагрузке охлаждение кратковременно прервётся. Убедитесь, что контур заполнен и оборудование не зависит от охлаждения. Не отключайте питание.]]</small>
+<small>[[Uploading runs the pump at full power and both fan groups at their configured maximum. Reboot briefly interrupts cooling. Fill the loop and remove the heat load first. Keep power connected.||При загрузке помпа включится на 100%, а оба канала обдува — на заданный максимум. При перезагрузке охлаждение кратковременно прервётся. Убедитесь, что контур заполнен и оборудование не зависит от охлаждения. Не отключайте питание.]]</small>
 <button class="primary" id="flash">[[Update firmware||Обновить]]</button><progress hidden id="bar" max="100"></progress></section>
 <section><h2>[[Backup||Резервная копия]]</h2><small>[[Includes IR buttons and PWM targets. Excludes passwords and keys. Restoring replaces saved buttons by number.||ИК-клавиши и уставки ШИМ. Пароли и ключ доступа в файл не входят. При импорте записанные клавиши заменяются по номерам.]]</small>
 <button id="backup">[[Download JSON||Скачать JSON]]</button><input id="file" type="file" accept=".json" aria-label="[[Settings backup||Копия настроек]]"><button id="restore">[[Restore||Восстановить]]</button></section>
@@ -62,6 +75,8 @@ function changeLanguage(lang){
 }
 const el=id=>document.getElementById(id), say=s=>el('notice').textContent=s;
 let info,busy=false;
+const editedRanges=new Set();
+const ranges=[["rad","fanrange","minPwm","maxPwm"],["case","caserange","caseMinPwm","caseMaxPwm"]];
 async function api(url,data){
  const r=await fetch('/api/'+url,data?{method:'POST',headers:{'X-Controller-Command':'1'},body:new URLSearchParams(data)}:{cache:'no-store'});
  const t=await r.text();if(!r.ok)throw Error(t||r.status);return t;
@@ -91,6 +106,10 @@ async function refresh(){
  if(busy)return;
  try{
  const v=JSON.parse(await api('device'));
+ const fans=JSON.parse(await api('status'));
+ for(const [id,,minKey,maxKey] of ranges)if(!editedRanges.has(id)){
+  el(id+'Min').value=fans[minKey];el(id+'Max').value=fans[maxKey];
+ }
  if(busy)return;
  if(!info){el('mode').value=v.mode;el('username').value=v.webUser;}
  info=v;
@@ -121,6 +140,20 @@ for(const [id,op] of [['bleDisconnect','disconnect'],['bleReset','reset'],['bleS
  if(!confirm((op==='reset'?'[[Restore the original Bluetooth key?||Вернуть исходный ключ Bluetooth?]] ':op==='key'?'[[Replace the Bluetooth key?||Заменить ключ Bluetooth?]] ':'')+'[[This will disconnect Bluetooth.||Соединение BLE будет прервано.]]'))return;
  await api('ble',data);el('bleSecret').value='';say('[[Done. Select the device again to reconnect.||Готово. Для подключения заново выберите устройство.]]');
 });
+for(const [id,command] of ranges){
+ const minimum=el(id+'Min'),maximum=el(id+'Max');
+ for(const field of [minimum,maximum])field.oninput=()=>editedRanges.add(id);
+ action(id+'Save',async()=>{
+  if(!minimum.reportValidity()||!maximum.reportValidity())return;
+  if(minimum.valueAsNumber>maximum.valueAsNumber){
+   el(id+'Status').textContent='[[Minimum must not exceed maximum.||Минимум должен быть не выше максимума.]]';
+   return;
+  }
+  await api('command',{command:[command,minimum.valueAsNumber,maximum.valueAsNumber].join(' ')});
+  editedRanges.delete(id);
+  el(id+'Status').textContent='[[Range saved.||Диапазон сохранён.]]';
+ });
+}
 action('scan',async()=>{
  say('[[Scanning…||Поиск сетей…]]');let s;
  do{s=await api('scan',{});if(s==='wait')await new Promise(r=>setTimeout(r,700))}while(s==='wait');
@@ -158,8 +191,8 @@ action('backup',async()=>{
 action('restore',async()=>{
  const f=el('file').files[0];if(!f||f.size>120000)throw Error('[[Select a JSON file||Выберите JSON]]');
  const v=JSON.parse(await f.text());
- if(v.format!=='CWC1'||v.build!==info.build||!Number.isInteger(v.pwm)||v.pwm<50||v.pwm>100||
- !Number.isInteger(v.box)||v.box<40||v.box>100||!v.keys)throw Error('[[Incompatible file||Несовместимый файл]]');
+ if(v.format!=='CWC1'||v.build!==info.build||!Number.isInteger(v.pwm)||v.pwm<1||v.pwm>100||
+ !Number.isInteger(v.box)||v.box<1||v.box>100||!v.keys)throw Error('[[Incompatible file||Несовместимый файл]]');
  const entries=Object.entries(v.keys);
  for(const [k,h] of entries)if(!/^([1-9]|1[0-9]|2[01])$/.test(k)||typeof h!=='string'||
  !(v.build==='emulation'?h==='sim':/^([a-f0-9]{4}){6,1024}$/.test(h)))throw Error('[[Button||Клавиша]] '+k);

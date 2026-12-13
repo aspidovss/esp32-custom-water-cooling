@@ -26,7 +26,7 @@
 #if CWC_LEGACY
 #define CWC_VERSION "1.4.0-legacy"
 #else
-#define CWC_VERSION "1.4.0"
+#define CWC_VERSION "1.5.0"
 #include <mbedtls/base64.h>
 #include <mbedtls/pkcs5.h>
 #endif
@@ -64,6 +64,7 @@ struct Fan {
     uint8_t channel;
     bool inverted;
     uint8_t minimum;
+    uint8_t maximum = 100;
     uint8_t target;
     bool ready = false;
     bool on = false;
@@ -142,7 +143,7 @@ void initFan(Fan &fan) {
 void setFan(Fan &fan, bool on) {
     if (fan.on == on) return;
     if (on) {
-        writePwm(fan, 100);
+        writePwm(fan, fan.maximum);
         if (&fan == &radiator) setRelay(config::fanRelay, config::fanRelayActiveLow, true);
         fan.started = millis();
     } else {
@@ -156,7 +157,10 @@ void updateFan(Fan &fan, uint32_t now) {
     if (!fan.on) return;
     const uint32_t elapsed = now - fan.started;
     const uint32_t hold = config::fanBoostMs + (&fan == &radiator ? config::relaySettleMs : 0);
-    if (elapsed < hold) return;
+    if (elapsed < hold) {
+        writePwm(fan, fan.maximum);
+        return;
+    }
 
     const uint32_t rampElapsed = elapsed - hold;
     const uint8_t target = fan.target;
@@ -164,7 +168,7 @@ void updateFan(Fan &fan, uint32_t now) {
         writePwm(fan, target);
         return;
     }
-    writePwm(fan, 100 - ((100 - target) * rampElapsed) / config::fanRampMs);
+    writePwm(fan, fan.maximum - ((fan.maximum - target) * rampElapsed) / config::fanRampMs);
 }
 
 bool setPump(bool on) {
@@ -226,7 +230,7 @@ void updatePanel(uint32_t now) {
         if (panelSelection) {
             Fan &fan = panelSelection == 1 ? radiator : enclosure;
             fan.target = constrain(int(fan.target) + (movement > 0 ? 5 : -5),
-                                   int(fan.minimum), 100);
+                                   int(fan.minimum), int(fan.maximum));
         }
         movement = 0;
     }
@@ -490,11 +494,31 @@ const char *execute(const String &command) {
         if (pumpDrive.target == value) return nullptr;
         return savePumpPwm(pumpDrive.minimum, value) ? nullptr : "storage";
     }
+#if !CWC_LEGACY
+    const bool radiatorLimit = command.startsWith("fanrange ");
+    if (radiatorLimit || command.startsWith("caserange ")) {
+        const unsigned start = radiatorLimit ? 9 : 10;
+        const int separator = command.indexOf(' ', start);
+        uint8_t minimum, maximum;
+        if (separator < 0 || !parseNumber(command.substring(start, separator), 100, minimum) ||
+            !parseNumber(command.substring(separator + 1), 100, maximum) ||
+            minimum < 1 || minimum > maximum) return "fanRange";
+        Fan &fan = radiatorLimit ? radiator : enclosure;
+        if (fan.minimum == minimum && fan.maximum == maximum) return nullptr;
+        const uint16_t range = (uint16_t(minimum) << 8) | maximum;
+        const char *key = radiatorLimit ? "radRange" : "caseRange";
+        if (!storageReady || storage.putUShort(key, range) != sizeof(range)) return "storage";
+        fan.minimum = minimum;
+        fan.maximum = maximum;
+        fan.target = constrain(fan.target, minimum, maximum);
+        return nullptr;
+    }
+#endif
     if ((command.startsWith("pwm ") && parseNumber(command.substring(4), 100, value)) ||
         (command.startsWith("casepwm ") && parseNumber(command.substring(8), 100, value))) {
         Fan &fan = command.startsWith("pwm ") ? radiator : enclosure;
         if (!fan.ready) return "pwm";
-        fan.target = max(fan.minimum, value);
+        fan.target = constrain(value, fan.minimum, fan.maximum);
         return nullptr;
     }
     if (command.startsWith("learn ") &&
@@ -536,6 +560,7 @@ String statusJson() {
     json += String(radiator.applied);
     json += ",\"minPwm\":";
     json += String(radiator.minimum);
+    json += ",\"maxPwm\":" + String(radiator.maximum);
     json += ",\"caseFan\":";
     json += enclosure.on ? "true" : "false";
     json += ",\"casePwm\":";
@@ -544,6 +569,7 @@ String statusJson() {
     json += String(enclosure.applied);
     json += ",\"caseMinPwm\":";
     json += String(enclosure.minimum);
+    json += ",\"caseMaxPwm\":" + String(enclosure.maximum);
     json += ",\"ir\":\"";
     json += irStatus;
     json += "\",\"irKey\":";
@@ -620,6 +646,20 @@ void setup() {
     Serial.begin(115200);
     Serial.printf("\nCooler mode: %s\n", emulation ? "emulation" : "hardware");
     storageReady = storage.begin("cooler", false);
+#if !CWC_LEGACY
+    if (storageReady) {
+        for (Fan *fan : {&radiator, &enclosure}) {
+            const uint16_t fallback = (uint16_t(fan->minimum) << 8) | fan->maximum;
+            const uint16_t range = storage.getUShort(fan == &radiator ? "radRange" : "caseRange", fallback);
+            const uint8_t minimum = range >> 8, maximum = range & 0xFF;
+            if (minimum >= 1 && minimum <= maximum && maximum <= 100) {
+                fan->minimum = minimum;
+                fan->maximum = maximum;
+                fan->target = constrain(fan->target, minimum, maximum);
+            }
+        }
+    }
+#endif
     if (storageReady) {
         pumpMosfet = storage.getBool("pumpMosfet", false);
         const uint16_t settings = storage.getUShort("pumpPwmCfg", (uint16_t(config::pumpMinimum) << 8) | 100);

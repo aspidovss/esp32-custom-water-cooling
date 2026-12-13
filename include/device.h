@@ -74,10 +74,10 @@ Outputs snapshot() {
     return {pumpOn,radiator.on,enclosure.on,radiator.target,enclosure.target,emulation};
 }
 void restore(const Outputs &o) {
-    if (o.simulation!=emulation || o.rt<radiator.minimum || o.rt>100 ||
-        o.bt<enclosure.minimum || o.bt>100) return;
-    radiator.target=o.rt;
-    enclosure.target=o.bt;
+    if (o.simulation!=emulation || o.rt<1 || o.rt>100 ||
+        o.bt<1 || o.bt>100) return;
+    radiator.target=constrain(o.rt,radiator.minimum,radiator.maximum);
+    enclosure.target=constrain(o.bt,enclosure.minimum,enclosure.maximum);
     setPump(o.pump);
     setFan(radiator,o.rad);
     setFan(enclosure,o.box);
@@ -240,8 +240,8 @@ void uploadChunk() {
         }
         setFan(radiator,true);
         setFan(enclosure,true);
-        writePwm(radiator,100);
-        writePwm(enclosure,100);
+        writePwm(radiator,radiator.maximum);
+        writePwm(enclosure,enclosure.maximum);
         ota.part=esp_ota_get_next_update_partition(nullptr);
         ota.writing=ota.part && esp_ota_begin(ota.part,OTA_WITH_SEQUENTIAL_WRITES,&ota.handle)==ESP_OK;
     } else if (file.status==UPLOAD_FILE_WRITE && ota.writing && file.currentSize) {

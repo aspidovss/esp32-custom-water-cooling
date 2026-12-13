@@ -113,7 +113,19 @@ void publishPump(bool force) {
     }
 }
 
+void publishFanLimits(bool force) {
+    static uint8_t previous[4] = {radiator.minimum, radiator.maximum, enclosure.minimum, enclosure.maximum};
+    const uint8_t limits[] = {radiator.minimum, radiator.maximum, enclosure.minimum, enclosure.maximum};
+    const bool changed = memcmp(previous, limits, sizeof(limits)) != 0;
+    if (force || changed) {
+        reply(0x42, 1, radiator.minimum, enclosure.minimum, config::fanBoostMs/100, config::fanRampMs/100);
+        reply(0x4c, 1, limits[0], limits[1], limits[2], limits[3]);
+        memcpy(previous, limits, sizeof(limits));
+    }
+}
+
 void publish(bool force) {
+    publishFanLimits(false);
     publishPump(false);
     static uint8_t previous[8];
     static uint32_t lastMask = UINT32_MAX;
@@ -143,7 +155,7 @@ void sendNetwork() {
 void processPacket(Packet &packet) {
     auto p = packet.data;
     if (packet.size == 2 && !memcmp(p, "sw", 2)) {
-        uint8_t version[] = "MCU F/W Version: 1.4";
+        uint8_t version[] = "MCU F/W Version: 1.5";
         notifyCwc(version, sizeof(version)-1);
         return;
     }
@@ -176,7 +188,7 @@ void processPacket(Packet &packet) {
             Fan &fan = cmd==0x1b ? radiator : enclosure;
             if (en && !fan.ready) return reply(0x7f, cmd, 3);
             if (a>100) return reply(0x7f, cmd, 2);
-            if (en) fan.target = max(fan.minimum, a);
+            if (en) fan.target = constrain(a, fan.minimum, fan.maximum);
             setFan(fan, en);
             break;
         }
@@ -202,7 +214,7 @@ void processPacket(Packet &packet) {
             sendNetwork();
             return;
         case 0x47: sendNetwork(); return;
-        case 0x48: reply(cmd, 1, 1, 4, 0, 127); return;
+        case 0x48: reply(cmd, 1, 1, 5, 0, 255); return;
         case 0x49: {
             const size_t n=strlen(network.ssid);
             for (size_t i=0;i==0 || i<n;i+=16) {
@@ -213,6 +225,7 @@ void processPacket(Packet &packet) {
             }
             return;
         }
+        case 0x4c: reply(cmd, 1, radiator.minimum, radiator.maximum, enclosure.minimum, enclosure.maximum); return;
         case 0x4b: publishPump(true); return;
         case 0x4a:
             if (!en || a!=0xa5) return reply(0x7f,cmd,2);
@@ -220,7 +233,7 @@ void processPacket(Packet &packet) {
             restartPending=true;
             return;
         case 0x42:
-            reply(cmd, 1, radiator.minimum, enclosure.minimum, config::fanBoostMs/100, config::fanRampMs/100);
+            publishFanLimits(true);
             return;
         case 0x44:
             reply(cmd, 1, config::irSlots, emulation, radiator.ready, enclosure.ready);

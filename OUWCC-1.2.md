@@ -60,3 +60,9 @@ After authorization, check bit 6 (0x40) of the capabilities reported by command 
 Flags encode MOSFET mode in bit 0, pump on in bit 1 and PWM output ready in bit 2. The four values are whole percent. In MOSFET mode, enable the pump PWM display and use the minimum and maximum from this notification. In relay mode, retain just the on/off control. The applied field is 0 or 100 in relay mode and tracks firmware PWM output in MOSFET mode. During start-up, it can exceed the target. For example, FE 4B 07 46 64 50 64 EF describes an active MOSFET pump at 100%, with limits 70–100% and target 80%. The lower limit and target are configured in the web interface. Firmware 1.4.0 does not define a BLE write command to change them.
 
 For the read-only pump PWM status extension in CWC Legacy 1.4.0, see the [Legacy pump setup guide](README-Legacy.md#данные-для-ouwcc). The stock Mk1 connection continues to use its original commands.
+
+## Fan PWM ranges in Standard 1.5.0
+
+Bit 7 (0x80) in the capabilities response 0x48 advertises independent fan limits. After login and capability discovery, send FE 4C 00 00 00 00 00 EF. The reply is FE 4C 01 radiatorMin radiatorMax caseMin caseMax EF. The firmware also notifies 0x4C when either range changes. Each value is an integer percent from 1 to 100 and min must be at most max. No new BLE writes are needed. Save limits with the web settings.
+
+Keep the existing 0x42 query and layout. Its minima now reflect the saved values. For older firmware the client can use the minima from 0x42 and assume maxima of 100. On newer firmware the manual and automatic sliders map 0–100 into the reported range, with a fixed result when min and max are equal. Off remains an explicit command. The controller clamps fan PWM targets regardless of which client sent them.

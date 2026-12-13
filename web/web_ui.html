@@ -15,7 +15,7 @@ input{vertical-align:middle;max-width:50vw}button:disabled{opacity:.5}#notice{mi
 #ir{min-height:1.5em}
 nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:.95rem;margin-bottom:1.1rem}nav a{color:#096666;text-decoration:underline;text-underline-offset:3px}nav a:first-child{margin-right:auto}nav .languages{display:flex;gap:0;border:1px solid #096666;border-radius:8px;overflow:hidden}nav .languages button{margin:0;border:0;border-radius:0;padding:6px 11px;background:white;color:#096666;cursor:pointer}nav button[aria-pressed=true]{color:white;background:#096666}
 </style></head>
-<body><main><nav><a href="/settings">[[Settings & updates · CWC 1.4.0||Настройки Wi-Fi и обновление · CWC 1.4.0]]</a><a href="https://github.com/aspidovss/esp32-custom-water-cooling" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
+<body><main><nav><a href="/settings">[[Settings & updates · CWC 1.5.0||Настройки Wi-Fi и обновление · CWC 1.5.0]]</a><a href="https://github.com/aspidovss/esp32-custom-water-cooling" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
 <div class="languages" role="group" aria-label="[[Language||Язык]]"><button lang="en" aria-pressed="[[true||false]]" onclick="changeLanguage('en')">EN</button><button lang="ru" aria-pressed="[[false||true]]" onclick="changeLanguage('ru')">RU</button></div></nav>
 <h1>[[Cooling controller||Контроллер охлаждения]]</h1>
 <p id="mode" role="status">[[Connecting…||Подключение…]]</p>
@@ -37,12 +37,14 @@ nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:.95rem;mar
 <button data-command="fans on">[[Power on||Подать питание]]</button><button data-command="fans off">[[Power off||Отключить питание]]</button>
 <p><label>[[PWM||ШИМ]] <input id="pwm" type="range" min="0" max="100" value="0">
 <output id="value" for="pwm">0%</output></label>
-<button id="apply">[[Apply||Применить]]</button></p></section>
+<button id="apply">[[Apply||Применить]]</button></p>
+</section>
 <section><h2>[[Enclosure fan||Кулер корпуса]]</h2><p id="caseFan">[[Connecting…||Подключение…]]</p>
 <button data-command="case on">[[Turn on||Включить]]</button><button data-command="case off">[[Turn off||Выключить]]</button>
 <p><label>[[PWM||ШИМ]] <input id="casePwm" type="range" min="40" max="100" value="65">
 <output id="caseValue" for="casePwm">65%</output></label>
-<button id="caseApply">[[Apply||Применить]]</button></p></section>
+<button id="caseApply">[[Apply||Применить]]</button></p>
+</section>
 <section><h2>[[IR remote||ИК-пульт]]</h2>
 <label><input id="record" type="checkbox"> [[Learn buttons||Режим записи клавиш]]</label>
 <p id="irHint">[[Select a saved button to send its command.||Выберите записанную клавишу для отправки.]]</p>
@@ -114,8 +116,8 @@ function render(state) {
     byId('pumpValue').textContent = state.pumpPwm + '%';
   }
   byId('pumpApplied').textContent = '[[Applied||Фактически]] ' + state.pumpApplied + '%';
-  renderFan('fans', 'pwm', 'value', state.fans, state.applied, state.pwm, state.minPwm);
-  renderFan('caseFan', 'casePwm', 'caseValue', state.caseFan, state.caseApplied, state.casePwm, state.caseMinPwm);
+  renderFan('fans', 'pwm', 'value', state.fans, state.applied, state.pwm, state.minPwm, state.maxPwm);
+  renderFan('caseFan', 'casePwm', 'caseValue', state.caseFan, state.caseApplied, state.casePwm, state.caseMinPwm, state.caseMaxPwm);
   irState = state;
   renderRemote();
 }
@@ -154,14 +156,15 @@ function pressKey(slot) {
   const amount = mode === 'time' ? Math.round(Number(byId('irSeconds').value) * 1000) : byId('irCount').value;
   request(['send', slot, mode, amount, byId('irGap').value].join(' '));
 }
-function renderFan(status, input, output, on, applied, target, minimum) {
+function renderFan(status, input, output, on, applied, target, minimum, maximum) {
   byId(status).textContent = (on ? '[[On||Включён]]' : '[[Off||Выключен]]') + ' [[· PWM||· ШИМ]] ' + applied
-    + '[[% · target||% · задано]] ' + target + '[[% · range||% · диапазон]] ' + minimum + '–100%';
+    + '[[% · target||% · задано]] ' + target + '[[% · range||% · диапазон]] ' + minimum + '–' + maximum + '%';
   byId(input).min = minimum;
+  byId(input).max = maximum;
   if (!editing.has(input)) {
     byId(input).value = target;
     byId(output).textContent = target + '%';
-  }
+  } else byId(output).textContent = byId(input).value + '%';
 }
 async function request(command) {
   if (busy) {
@@ -212,14 +215,17 @@ byId('pumpMode').onchange = () => {
   editing.delete('pumpPwm');
   request('pump mode ' + byId('pumpMode').value);
 };
-byId('pumpMinimum').oninput = () => editing.add('pumpMinimum');
-byId('pumpMinimumApply').onclick = () => {
-  const minimum = byId('pumpMinimum');
-  if (!minimum.reportValidity()) return;
-  editing.delete('pumpMinimum');
-  editing.delete('pumpPwm');
-  request('pumpmin ' + minimum.valueAsNumber);
-};
+function bindMinimum(input, button, slider, command) {
+  const minimum = byId(input);
+  minimum.oninput = () => editing.add(input);
+  byId(button).onclick = () => {
+    if (!minimum.reportValidity()) return;
+    editing.delete(input);
+    editing.delete(slider);
+    request(command + ' ' + minimum.valueAsNumber);
+  };
+}
+bindMinimum('pumpMinimum', 'pumpMinimumApply', 'pumpPwm', 'pumpmin');
 bindSlider('pumpPwm', 'pumpValue', 'pumpApply', 'pumppwm');
 bindSlider('pwm', 'value', 'apply', 'pwm');
 bindSlider('casePwm', 'caseValue', 'caseApply', 'casepwm');
