@@ -1,98 +1,93 @@
-# CWC Legacy 1.1.0 · ESP32
+# ESP32 Custom Water Cooling · Legacy
 
-Эта ветка добавляет сборку для штатного профиля XMG OASIS Mk1 в [Open Uniwill Control Center](https://github.com/aspidovss/open-uniwill-cc). В поиске Bluetooth выберите **CoolingSystem LCT21001**. Для первого перехода используйте USB. Управление охлаждением по BLE открыто для устройств поблизости.
+[Русская версия](README.ru.md) · [Wiring diagram](wiring.svg) · [Relay connections](wiring-relay.svg) · [Enclosure models](STL/)
 
-**[Установка и ограничения Legacy](README-Legacy.md)** · [USB](firmware/cooler-legacy.bin) · [OTA только для Legacy](firmware/cooler-legacy-ota.bin) · [Стандартная ветка main](https://github.com/aspidovss/esp32-custom-water-cooling/tree/main)
+This project aims to let you control any custom liquid cooling system from Control Center using an ESP32. The ESP32 receives commands over Bluetooth Low Energy (BLE) and drives the pump, radiator fans and enclosure fan. The reference build uses a 12 V pump and fans that support PWM on their power lines. Check your hardware before connecting a different cooling system.
 
-Ниже приведены общая схема подключения и документация стандартной версии. Команды BLE из CWC1.0.md и cwc_probe.py относятся только к Standard.
+**For the original Control Center, use the [Legacy branch](https://github.com/aspidovss/esp32-custom-water-cooling/tree/Legacy).** It emulates the XMG OASIS Mk1 profile. Compatibility with the original Windows application has not yet been confirmed on physical hardware.
 
-# CWC1.0 · Прошивка 1.1.0
+| Choose a branch | Control Center profile | Bluetooth name | BLE access |
+|---|---|---|---|
+| [main](https://github.com/aspidovss/esp32-custom-water-cooling/tree/main) | [Open Uniwill Control Center](https://github.com/aspidovss/open-uniwill-cc) with native CWC support | `CWC1.0` | Device access key |
+| [Legacy](https://github.com/aspidovss/esp32-custom-water-cooling/tree/Legacy) | Original Control Center or OUWCC with Mk1 support | `CoolingSystem LCT21001` | No key required |
 
-**Подключение кастомнных внешниж СЖО для [ControlCenter](https://github.com/aspidovss/open-uniwill-cc) документация и часть кода сгенерированни ИИ**
+### Project origins and AI disclosure
 
-**Переход с 1.0** требует однократной загрузки через USB по [инструкции миграции](UPGRADE-1.1.md). До переноса данных не используйте обычную загрузку PlatformIO. [Интеграция OUWCC](CWC1.0.md).
+The protocol information used in this project was obtained by reverse engineering the original liquid cooling controller firmware. This is an independent project. Parts of this repository, including portions of the source code, were generated with AI. **All documentation was generated with AI.**
 
-Прошивка для классической ESP32 DevKit/WROOM с 4 МБ флеш-памяти. Назначение контактов и полярность сигналов задаются в `include/config.h`.
+## What the controller does
 
-| GPIO | Подключение | Настройка по умолчанию |
-|---|---|---|
-| 25 | Вход управления реле помпы `IN1` | Активный LOW |
-| 26 | Вход управления реле кулеров `IN2` | Активный LOW |
-| 27 | Вход внешнего ШИМ MOSFET-модуля | Активный HIGH, 1 кГц |
-| 23 | PWM/TRIG MOSFET кулера корпуса | Активный HIGH, 1 кГц |
-| 32 | Выход `DAT` ИК-приёмника | Вход ESP32 |
-| 33 | Вход `DAT` ИК-передатчика | Активный HIGH |
-| 21, 22 | SDA и SCL дисплея | I²C, SSD1306 128×64, `0x3C` |
-| 18, 19, 13 | A/CLK, B/DT и SW энкодера | Подтяжка к 3,3 В, общий вывод на GND |
+- Switches the pump on and off through a relay. The pump runs at its supply voltage.
+- Controls the radiator fans as a group. They start at full power for two seconds, then ramp down over 1.5 seconds to a 50–100% PWM setting.
+- Controls the enclosure fan independently at 40–100% PWM. The web interface and encoder work on both branches.
+- Learns and replays 21 infrared remote buttons for lighting.
+- Provides a local web interface, Wi-Fi setup, firmware updates, an OLED display and a rotary encoder.
 
-[Визуальная схема подключения](wiring.svg). У двухканального реле CH1 коммутирует +12 В на помпу через COM/NO. CH2 коммутирует +12 В на вход питания MOSFET СЖО. Три вентилятора СЖО подключаются параллельно к его выходу. Кулер 120 мм внутри корпуса питается через второй MOSFET напрямую от БП 12 В. На ESP32 питание подаётся от отдельного DC–DC на подтверждённый контакт 3V3. Красные преобразователи дают 5 В для реле и ИК и 3,3 В для совместимых модулей передней панели. DC–DC выставляются автономно, их выходы 3,3 В не соединяются друг с другом.
+> **Flow is simulated.** The controller reports normal flow whenever the pump relay is commanded on. It cannot detect a stalled pump, a blockage or a leak. Fan percentages represent PWM duty, not measured RPM. Verify circulation independently before applying a heat load.
 
-Перед включением второго канала реле ШИМ СЖО выставляется на 100%. После 50 мс на замыкание реле он остаётся на 100% ещё 2 секунды, затем за 1,5 секунды снижается до уставки. Кулер корпуса также запускается на 100% на 2 секунды и плавно снижается. Ограничения в рабочем режиме по умолчанию составляют **50–100% для СЖО** и **40–100% для корпуса**. В выключенном состоянии ШИМ равен 0%. Минимумы предварительные, их можно повысить в `include/config.h`, если какой-либо вентилятор остановится или будет вращаться рывками. Помпа работает в режиме вкл/выкл.
+## Install Legacy 1.1.0
 
-При запуске оба реле и оба ШИМ выключены после инициализации GPIO. Чтобы удерживать выключенное состояние до запуска программы и во время сброса, задайте нужный уровень на входах аппаратно с учётом схемы модулей.
+[USB image](firmware/cooler-legacy.bin) · [OTA image](firmware/cooler-legacy-ota.bin) · [Russian Legacy guide](README-Legacy.md)
 
-Питание релейной платы берётся с линии 5 В. Прямое подключение IN1/IN2 допускается при подтверждённой совместимости платы с GPIO 3,3 В. Выход DAT ИК-приёмника тоже должен быть совместим с 3,3 В. Если он выдаёт 5 В, ему требуется согласование. Проверьте, что входы MOSFET-модуля и ИК-передатчика принимают сигналы ESP32. Перед подключением силовых нагрузок подтвердите полярность выходов. ШИМ в этой конфигурации рассчитан на кулеры, допускающие ШИМ по питанию.
+> **Legacy accepts BLE commands without a key.** Anyone nearby with a compatible BLE client can stop or start the pump and radiator fans. Use this profile only in a controlled environment. The web interface still requires the access key.
 
-## Первый запуск в режиме эмуляции
+### Build and flash over USB
 
-Подключите классическую ESP32 к ПК кабелем USB с передачей данных. На этом этапе достаточно одной платы. Режим эмуляции использует настоящие Wi-Fi, Bluetooth и веб-сервер ESP32. Реле, ШИМ и ИК обрабатываются программно, выводы управления не настраиваются. Для прогона эмуляции оставьте силовые модули обесточенными.
+Use a classic ESP32 DevKit/WROOM with 4 MB of flash. Install PlatformIO with the Espressif 32 platform. Run each command separately in PowerShell.
 
-Откройте папку в PlatformIO. Из терминала PlatformIO можно выполнить:
-
-```text
-pio run -e esp32-emulation -t upload
-pio device monitor -e esp32-emulation
+```powershell
+git clone --branch Legacy https://github.com/aspidovss/esp32-custom-water-cooling.git
+Set-Location esp32-custom-water-cooling
+$pio = "$env:USERPROFILE\.platformio\penv\Scripts\pio.exe"
 ```
 
-Если подключено несколько последовательных устройств, уточните порт через `pio device list` и передайте его через `--upload-port COMx` для загрузки и `--port COMx` для монитора. Если загрузчик остаётся на `Connecting...`, удерживайте кнопку BOOT, кратко нажмите EN и отпустите BOOT после начала записи.
+**Upgrading from CWC 1.0 with a single application partition?** Migrate to Standard 1.1.0 over USB first. The migration script backs up the old flash and moves the access key and IR records to the new storage location. Use the PlatformIO Python environment from the project root and replace `COM3` with your port. Skip this step on a blank board or a board already using the dual-slot layout.
 
-Готовый образ `firmware/cooler-emulation.bin` можно записать инструментом прошивки ESP32 по адресу `0x0`. Для реального оборудования по тому же адресу записывается `firmware/cooler-hardware.bin`.
-
-Откройте монитор USB на 115200 бод и перезапустите ESP32 кнопкой EN. В мониторе появятся режим, имя сети `Cooler-XXXXXX`, адрес страницы и индивидуальный ключ. Подключитесь к этой сети с ключом, откройте указанный адрес (обычно `http://192.168.4.1/`) и войдите как `admin` с тем же ключом.
-
-Скрипт миграции сохраняет прежний ключ. При чистой установке получите новый ключ в USB-мониторе.
-
-На странице будет указано «Эмуляция на ESP32». Включите помпу, подайте питание на кулеры и примените, например, ШИМ 60%. Для ИК включите «Режим записи клавиш», выберите клавишу и нажмите «Имитировать сигнал пульта». Затем выключите режим записи и нажмите эту же клавишу для отправки. Тестовые клавиши хранятся отдельно от настоящих ИК-записей.
-
-## Подключение оборудования
-
-После эмуляции загрузите сборку для реального оборудования:
-
-```text
-pio run -e esp32dev -t upload
-pio device monitor -e esp32dev
+```powershell
+& "$env:USERPROFILE\.platformio\penv\Scripts\python.exe" .\migrate_usb.py COM3 hardware
 ```
 
-На странице /settings доступны выбор сети, диагностика, резервная копия и OTA. Используйте доверенную сеть. Веб-интерфейс работает через HTTP.
+After any required migration, build and upload the selected firmware.
 
-## Управление
+```powershell
+& $pio run -e esp32-legacy
+& $pio run -e esp32-legacy -t upload --upload-port COM3
+& $pio device monitor --port COM3 --baud 115200
+```
 
-На странице можно независимо включать помпу, вентиляторы СЖО и кулер корпуса, задавать ШИМ каждого канала, записывать и отправлять ИК-команды. Процент показывает заполнение ШИМ. Фактические обороты прошивка не измеряет. После перезапуска нагрузки отключены, уставки возвращаются к 70% для СЖО и 65% для корпуса, ИК-команды остаются в памяти.
+If you prefer the prebuilt USB image, flash it at offset `0x0` with an ESP32 flashing tool. Switching between Standard and Legacy requires USB. Avoid a full flash erase if you want to retain settings on the same partition layout.
 
-На передней панели короткое нажатие энкодера выбирает помпу, СЖО или кулер корпуса. Длинное нажатие от 650 мс переключает выбранный канал при отпускании. Поворот меняет уставку вентилятора шагом 5 процентных пунктов. OLED показывает применённый и заданный ШИМ. Параметры OLED рассчитаны на SSD1306 I²C 128×64; сверьте контроллер и адрес вашего модуля перед монтажом. Панель в эмуляции не опрашивается.
+### Connect
 
-Bluetooth Low Energy **CWC1.0** (Custom Water Cooling) заменяет Bluetooth Classic SPP. [Протокол и проверка для OUWCC](CWC1.0.md). Поток эмулируется по состоянию помпы. После отключения BLE охлаждение продолжает работать в прежнем режиме.
+1. Keep the system free of heat load during setup. An ordinary reset turns the outputs off. Open the serial monitor at 115200 baud and press EN to see the access key. Keep it private.
+2. Connect to `Cooler-XXXXXX` using that key. Open [the local web interface](http://192.168.4.1/) and sign in as `admin` with the same key. The web interface is in Russian.
+3. Open [settings](http://192.168.4.1/settings) to select a 2.4 GHz network. The ESP32 keeps the previous profile if the new connection fails within 25 seconds. Hold the encoder button for 10 seconds to restore the access point on hardware builds.
+4. Select **CoolingSystem LCT21001** in Control Center. If the same device was previously saved as CWC1.0, remove the old pairing in the app and scan again. The app may immediately apply a cooling profile.
 
-Команды веб-интерфейса для POST /api/command, поле command
+### How Mk1 commands map to the hardware
 
-| Команда | Действие |
+A fan setting of zero opens the radiator relay. Settings of 1%, 50% and 100% map to 50%, 75% and 100% PWM. All four pump voltage presets turn the pump on at full supply voltage. The enclosure fan stays under web or encoder control.
+
+Teach the remote’s Off button in slot 3 and the colors in slots 10–21, left to right. The controller selects the closest learned color for RGB commands. Lighting effects use a static color. Disconnecting BLE preserves the current cooling settings.
+
+### Web updates
+
+Use the matching **OTA** file on `/settings` after the first USB installation. The controller starts the pump and both fan groups at full power during upload. Fill the loop first and allow for a cooling interruption during reboot. Use a trusted network and trusted firmware files. The web interface uses HTTP and the image check does not authenticate the publisher.
+
+## Reference wiring
+
+[Full diagram](wiring.svg) · [Relay diagram](wiring-relay.svg) · [Pin and polarity settings](include/config.h)
+
+| ESP32 GPIO | Connection |
 |---|---|
-| `status` | Прочитать состояние |
-| `pump on` / `pump off` | Включить или выключить помпу |
-| `fans on` / `fans off` | Подать или снять питание вентиляторов СЖО |
-| `pwm 60` | Установить ШИМ СЖО на 60% |
-| `case on` / `case off` | Включить или выключить кулер корпуса |
-| `casepwm 60` | Установить ШИМ кулера корпуса на 60% |
-| `learn 1` | Начать запись клавиши 1 |
-| `send 1` | Отправить клавишу 1 три раза с паузой 60 мс |
-| `send 1 count 5 80` | Отправить 5 кадров с паузой 80 мс |
-| `send 1 time 1500 80` | Отправлять полные кадры до 1500 мс с паузой 80 мс |
-| `irstop` | Остановить серию после текущего кадра или отменить запись |
+| 25 / 26 | Pump relay IN1 / radiator relay IN2, active low |
+| 27 / 23 | Radiator / enclosure MOSFET PWM inputs, 1 kHz |
+| 32 / 33 | IR receiver OUT / transmitter DAT |
+| 21 / 22 | SSD1306 OLED SDA / SCL, 128 × 64, address `0x3C` |
+| 18 / 19 / 13 | Encoder A / B / push button |
 
-## ИК-пульт
+Use drivers compatible with 3.3 V GPIO. Keep 5 V and 12 V off the ESP32 signal pins. Check relay polarity and minimum stable fan speed before leaving the controller unattended.
 
-Веб-пульт повторяет расположение 21 клавиши на фото по строкам слева направо. Для записи включите режим записи, выберите клавишу на странице и в течение 15 секунд нажмите соответствующую клавишу на физическом пульте. Галочка показывает успешную запись. Новая запись заменяет команду только у выбранной клавиши. Старые ячейки 1–8 сохраняются под теми же номерами. Если в них были произвольные команды, перезапишите соответствующие клавиши.
+## Further reading
 
-Доступны два режима передачи: **1–50 полных кадров** либо **0,1–10 секунд**. Настраиваемая пауза между кадрами составляет 30–500 мс. По умолчанию отправляются 3 кадра с паузой 60 мс. Временной режим отправляет столько целых кадров, сколько помещается в интервал, с отправкой минимум одного кадра. Кнопка «Остановить» отменяет оставшиеся повторы после текущего кадра. Выбранные параметры сохраняются в браузере. Для пошаговых команд вроде изменения яркости можно начать с одного кадра: каждое успешное повторение может добавить ещё один шаг.
-
-Приёмник записывает длительности импульсов, а передатчик использует несущую 38 кГц. Серия повторно отправляет записанный полный кадр. Поддержка другой несущей, специальных кадров удержания и длинных команд зависит от пульта и приёмника. Повторы помогают при пропусках передачи. Если плохо распознаётся сама запись, проверьте её с близкого расстояния и питание ИК-модулей.
+The detailed [Russian hardware guide](README.ru.md), [USB migration notes](UPGRADE-1.1.md) and [Standard BLE specification](CWC1.0.md) are included in this repository. The Standard BLE commands and `cwc_probe.py` apply only to the native CWC profile.
