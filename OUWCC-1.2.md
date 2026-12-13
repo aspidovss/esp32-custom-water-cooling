@@ -1,0 +1,49 @@
+# OUWCC developer guide · CWC 1.2.0
+
+This guide covers Windows rediscovery, BLE session recovery and encrypted Wi-Fi provisioning. It supplements the [CWC protocol reference](CWC1.0.md). All documentation was generated with AI. The controller protocol was developed using information obtained by reverse engineering the original firmware.
+
+## Reproduce the Windows issue before changing the client
+
+After a user removed CWC1.0, Windows still received its advertisements. A direct Bleak connection returned "MCU F/W Version: 1.1" on the sw request. A single eight-second discovery immediately after disconnect returned no match. A later scan saw the same board. The OUWCC service log also recorded both unnamed events and CWC1.0. This does not establish a Windows cache or firmware failure. Check discovery, daemon state, API results and UI filtering separately.
+
+1. Disconnect the app and pause automatic reconnection. Do not stop a cooling profile under thermal load. Use one client at a time.
+2. Run python cwc_wifi.py --scan from this repository. This passive check of the application state uses active BLE scanning and never opens a GATT connection. No Windows pairing or access key is needed for scanning.
+3. Compare the output with the scanner entries in %ProgramData%\UWCC\log\uwccd.log, the daemon scan_result and the list in the UI. Record elapsed time, last four address characters, name, model, RSSI and the number of results in each layer. Do not log full addresses, passwords, keys, payloads or credentials.
+4. On firmware 1.2.0, open /settings and check Bluetooth. A connected single-client board may no longer advertise. Use the disconnect button to release it. Reset also removes a custom BLE key. Neither action removes credentials stored on Windows.
+
+## Changes in open-uniwill-cc
+
+### uwccd/watercooler.py
+
+- In disconnect(forget=True), invalidate the active connection generation, cancel outstanding reconnect/scan work, disable automatic reconnection and release GATT in a finally block. Clear the saved name, address, CWC credential, stale errors and selection. Existing code already clears some of these fields. A credential-store error must not leave the link open. Ignore callbacks belonging to an older generation.
+- Never use cfg.enabled, saved addresses or paired devices to filter an explicit user scan. Clear any UI exclusion for a forgotten address. Keep the removed device eligible for immediate selection. A manual scan should bypass reconnect backoff.
+- Replace a single eight-second snapshot in the Bleak adapter with an active detection callback. Merge observations by normalized address, retaining the last recognized nonempty name across anonymous packets. Try model_of on adv.local_name and dev.name independently. Prioritize a current recognized advertisement over a cached OS name. Match CWC1.0, LCT21001 and LCT22002. Service UUID 6e400001-b5a3-f393-e0a9-e50e24dcca9e is shared and does not identify a model.
+- Publish recognized results as they arrive. If no target appears, run a second ten-second window. Keep both windows within the existing 30-second scan RPC timeout. Cancel older workers before starting a new scan. Keep the latest BLEDevice briefly and pass it directly to BleakClient on selection, avoiding an immediate redundant find_device_by_address. Expire it on failure and rediscover once.
+- Distinguish an unavailable adapter, no match, GATT connect timeout, missing service, missing sw reply and authentication failure. Clear a stale error after a successful scan. An invalid key must offer a new login and must not hide the device. Never apply pump, fan or light settings on a scan-only connection.
+- After flashing across profiles, the address may stay unchanged. Choose the most recently discovered model. Do not infer the CWC profile from a stale saved key. Preserve normal Mk1/Mk2 behavior and keep legacy cooling commands independent from provisioning.
+
+### uwccd/cwc.py, API and settings UI
+
+Keep the existing A0/A1 login. Use the optional BLE-specific key when configured, otherwise the original 16-character Access key. The key is ASCII, case sensitive. On reset remove the stale saved credential and prompt again. Firmware 1.2 uses the short sw reply "MCU F/W Version: 1.2". Read 48 for the full Standard version. FE 48 01 01 02 00 3F EF includes capability bit 5 (0x20). Older versions retain mode controls without credential upload.
+
+Add a Wi-Fi form with SSID, masked password, explicit open-network choice and a Keep access point switch. Show connecting, saved, previous settings restored and unknown after timeout separately. Use the existing authenticated local API and serialize writes with the session lock. Keep passwords out of URLs, logs, configuration files and UI state snapshots. Do not persist the Wi-Fi password on the PC. Pause polling during the transaction, resume afterwards and reread 46, 47 and 49. Mode 0 remains available through the existing 46 command on Standard.
+
+Provide a separate explicit opt-in for CWC Legacy 1.2. Never probe arbitrary original OEM devices with the extension just because they advertise LCT21001. No native CWC login or 48 query exists in Legacy. The standalone script uses --legacy. A configured BLE key protects provisioning but cannot protect the original Mk1 cooling commands.
+
+## Wire protocol for network setup
+
+Reference implementation [cwc_wifi.py](cwc_wifi.py), functions encode_profile and provision. Use the existing Nordic UART characteristics, writes with response and notifications. Dispatch B0 and B3 before the FE parser and text decoder. One transaction at a time. These messages have no FE/EF framing. All opcode examples are hexadecimal. All lengths are in bytes.
+
+1. Write B0. Expect B0 followed by a fresh 12-byte device nonce. Start the transfer only after collecting the form values. A new B0 or disconnection invalidates the previous transaction. Finish the upload within 15 seconds.
+2. Generate a fresh random 16-byte client salt. Derive a 32-byte AES key with HMAC-SHA256 using the ASCII BLE key as the HMAC key and the salt as the message. Do not reuse the login tag. Plaintext is mode byte (1 client, 2 client and access point), SSID byte length, SSID UTF-8 bytes (1–32), then password UTF-8 bytes (0 or 8–63). Reject NULs.
+3. Encrypt with AES-256-GCM using the device nonce and ASCII associated data CWC-WIFI-1. The transfer body is salt, ciphertext and the 16-byte authentication tag, in that order. Total length 35–129 bytes. This protects the credential payload. BLE discovery, acknowledgements and other commands are not encrypted by this extension.
+4. Write B1, one-byte zero-based offset and 1–18 bytes of body per packet. Wait for B3 00 nextOffset after each fragment. Reject gaps and duplicate acknowledgements. On error restart with a fresh B0 and salt.
+5. Write B2 once. B3 01 00 means testing, not saved. Wait up to 35 seconds for B3 05 mode ip0 ip1 ip2 ip3 on success or B3 06 mode ip0 ip1 ip2 ip3 on failure. The firmware saves the profile only after getting an address. The previous mode can be OFF. If the connection drops after B2, check status before retrying.
+6. B3 02 00 means malformed or expired, B3 03 00 means authentication failure, B3 04 00 means busy or storage unavailable. Do not retry a rejected key automatically. Unrelated asynchronous notifications may arrive between replies.
+
+## Acceptance checks
+
+- Repeat connect, forget, immediate scan, reconnect ten times on Windows. Include a second client holding GATT, an empty first scan, anonymous advertisements, a stale Windows name, and a switch between Standard and Legacy at the same address.
+- Check no remembered key, wrong key, a custom key, reset to Access key and client reconnect after a firmware restart. During web BLE reset verify that pump and fan outputs remain unchanged.
+- Test a Cyrillic SSID, 32-byte SSID, 63-byte password, open network, bad tag, stale nonce, reordered fragments and a wrong router password. Check the old profile survives failure and the new one survives a normal reboot.
+- Retest Standard 1.1, original Mk1 and Mk2. The tests in tests/test_wifi.py exercise a simulated responder. Physical Windows and ESP32 acceptance testing remains necessary.

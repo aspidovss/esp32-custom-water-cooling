@@ -15,25 +15,36 @@ bool authorized, pendingChallenge;
 uint8_t nonce[16];
 #endif
 
+void notifyCwc(uint8_t *bytes, size_t size);
+#if CWC_LEGACY
+uint8_t pendingColor = 0;
+#endif
+#include "ble_settings.h"
+
 struct LinkCallbacks : BLEServerCallbacks {
-    void onConnect(BLEServer *) override { ++connection; }
+    void onConnect(BLEServer *) override { advertising=false; ++connection; }
     void onDisconnect(BLEServer *) override { ++connection; }
 };
 struct InputCallbacks : BLECharacteristicCallbacks {
     void onWrite(BLECharacteristic *c) override {
+        ++received;
         size_t n = c->getLength();
-        if (uploadLocked || !n || n > 20) return;
+        if (uploadLocked || !n || n > 20) { ++dropped; return; }
         Packet packet{connection.load(), uint8_t(n), {}};
         memcpy(packet.data, c->getData(), n);
-        xQueueSend(inbox, &packet, 0);
+        if (!xQueueSend(inbox, &packet, 0)) ++dropped;
     }
 };
 
 void startBluetooth() {
+    String key=storageReady ? storage.getString("bleKey","") : String();
+    if (key.length()!=16) key=accessKey;
+    key.toCharArray(bleKey,sizeof(bleKey));
     inbox = xQueueCreate(12, sizeof(Packet));
     if (!inbox) return;
     BLEDevice::init(bluetoothName);
     auto server = BLEDevice::createServer();
+    bleServer=server;
     server->setCallbacks(new LinkCallbacks());
     auto service = server->createService("6e400001-b5a3-f393-e0a9-e50e24dcca9e");
     auto rx = service->createCharacteristic("6e400002-b5a3-f393-e0a9-e50e24dcca9e",
@@ -44,14 +55,32 @@ void startBluetooth() {
     tx->addDescriptor(new BLE2902());
     service->start();
     auto adv = BLEDevice::getAdvertising();
-    adv->addServiceUUID(service->getUUID());
-    adv->setScanResponse(true);
+    BLEDevice::setCustomGapHandler([](esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t *param){
+        if (event==ESP_GAP_BLE_ADV_START_COMPLETE_EVT) {
+            advertising=param->adv_start_cmpl.status==ESP_BT_STATUS_SUCCESS;
+            if (!advertising) ++advFailures;
+        } else if (event==ESP_GAP_BLE_ADV_STOP_COMPLETE_EVT) advertising=false;
+    });
+    // The full name must fit without a scan response. Mk1 needs the UUID in the response.
+    BLEAdvertisementData primary, response;
+    primary.setFlags(0x06);
+    primary.setName(bluetoothName);
+#if CWC_LEGACY
+    response.setCompleteServices(service->getUUID());
+#else
+    primary.setCompleteServices(service->getUUID());
+    response.setName(bluetoothName);
+#endif
+    adv->setScanResponseData(response);
+    adv->setAdvertisementData(primary);
+    advertiseAt=millis();
     adv->start();
     Serial.printf("BLE: %s\n", bluetoothName);
 }
 
 void notifyCwc(uint8_t *bytes, size_t size) {
     if (session != connection.load()) return;
+    ++sent;
     tx->setValue(bytes, size);
     tx->notify();
 }
@@ -92,7 +121,7 @@ void sendNetwork() {
 void processPacket(Packet &packet) {
     auto p = packet.data;
     if (packet.size == 2 && !memcmp(p, "sw", 2)) {
-        uint8_t version[] = "MCU F/W Version: 1.1";
+        uint8_t version[] = "MCU F/W Version: 1.2";
         notifyCwc(version, sizeof(version)-1);
         return;
     }
@@ -108,9 +137,10 @@ void processPacket(Packet &packet) {
         pendingChallenge = false;
         uint8_t hash[32] = {};
         int mismatch = mbedtls_md_hmac(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256),
-            reinterpret_cast<const uint8_t *>(accessKey), 16, nonce, sizeof(nonce), hash);
+            reinterpret_cast<const uint8_t *>(bleKey), 16, nonce, sizeof(nonce), hash);
         for (int i=0; i<16; ++i) mismatch |= hash[i] ^ p[i+1];
         authorized = mismatch == 0;
+        if (!authorized) ++rejected;
         reply(0xa1, authorized);
         return;
     }
@@ -150,7 +180,7 @@ void processPacket(Packet &packet) {
             sendNetwork();
             return;
         case 0x47: sendNetwork(); return;
-        case 0x48: reply(cmd, 1, 1, 1, 0, 31); return;
+        case 0x48: reply(cmd, 1, 1, 2, 0, 63); return;
         case 0x49: {
             const size_t n=strlen(network.ssid);
             for (size_t i=0;i==0 || i<n;i+=16) {
@@ -182,26 +212,31 @@ void processPacket(Packet &packet) {
 
 void updateBluetooth() {
     if (!inbox) return;
-    static uint32_t changedAt;
-    static bool restart;
-    uint32_t current = connection.load();
-    if (current != session) {
-        session = current;
-#if CWC_LEGACY
-        pendingColor=0;
-#else
-        authorized = pendingChallenge = false;
-#endif
-        restart = !(session & 1);
-        changedAt = millis();
+    uint32_t current=connection.load();
+    if (current!=session) {
+        session=current;
+        clearSession();
+        resetting=false;
+        advertising=false;
+        advertiseAt=millis()-2750;
     }
-    if (restart && millis()-changedAt >= 250) {
+    if (!(session & 1) && !advertising && millis()-advertiseAt>=3000) {
+        advertiseAt=millis();
         BLEDevice::startAdvertising();
-        restart = false;
     }
+    if (resetting) {
+        if (millis()-resetAt<3000) return;
+        resetting=false;
+    }
+    provisionStatus();
     Packet packet;
     if (xQueueReceive(inbox, &packet, 0) && packet.session == session &&
-        (session & 1) && connection.load() == session) processPacket(packet);
+        (session & 1) && connection.load() == session) {
+        lastRx=millis();
+        lastOpcode=packet.data[0]==0xfe && packet.size>1 ? packet.data[1] : packet.data[0];
+        if (packet.data[0]>=0xb0 && packet.data[0]<=0xb2) provision(packet);
+        else processPacket(packet);
+    }
 #if CWC_LEGACY
     if (pendingColor && !learningSlot && !irTx.active) {
         startIr(pendingColor, config::irDefaultFrames, 0, config::irDefaultGapMs);

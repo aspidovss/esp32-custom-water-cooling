@@ -18,7 +18,7 @@ input{vertical-align:middle;max-width:50vw}button:disabled{opacity:.5}#notice{mi
 .remote .key:disabled{cursor:default}.ir-controls{display:flex;flex-wrap:wrap;gap:.45rem 1rem;align-items:center}.ir-controls input[type=number]{width:5rem;font:inherit}.ir-controls [hidden]{display:none}
 #ir{min-height:1.5em}
 </style></head>
-<body><main><a href="/settings">Настройки Wi-Fi и обновление · CWC 1.1.0</a>
+<body><main><a href="/settings">Настройки Wi-Fi и обновление · CWC 1.2.0</a>
 <h1>Контроллер охлаждения</h1>
 <p id="mode" role="status">Подключение…</p>
 <section><h2>Помпа</h2><p id="pump">Подключение…</p>

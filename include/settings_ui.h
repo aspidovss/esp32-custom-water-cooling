@@ -21,7 +21,17 @@ small{display:block;color:#456174}#notice{position:sticky;bottom:5px;background:
 <small>Оставьте пустым только для открытой сети. Если подключение не удастся за 25 секунд, вернутся прежние настройки.</small>
 <button class="primary" id="join">Подключиться</button> <button id="forget">Забыть сеть</button>
 <output id="connection"></output>
-<small>Полное отключение Wi-Fi доступно через BLE. Для восстановления точки доступа удерживайте кнопку энкодера 10 секунд.</small></section>
+<small>В Standard полное отключение Wi-Fi доступно через BLE. Для восстановления точки доступа удерживайте кнопку энкодера 10 секунд.</small></section>
+<section><h2>Bluetooth · диагностика</h2>
+<p id="bleLink">Проверка…</p><small id="bleCounters"></small>
+<p id="bleAccess"></p>
+<button id="bleDisconnect">Разорвать соединение</button>
+<details><summary>Ключ и сброс Bluetooth</summary>
+<label>Новый ключ BLE<input type="password" id="bleSecret" autocomplete="new-password" maxlength="16" placeholder="16 символов 0–9, a–f, A–F"></label>
+<button id="bleSave">Сохранить ключ BLE</button>
+<button id="bleReset">Сбросить Bluetooth</button>
+<small>Сброс вернёт исходный Access key для BLE и очистит счётчики. Подключение прервётся. Помпа, вентиляторы, Wi-Fi, веб-пароль и ИК-записи сохранятся. Клиент может подключиться повторно.</small>
+</details></section>
 <section><h2>Обновление прошивки</h2>
 <p id="variant"></p><input type="file" id="image" accept=".bin" aria-label="Файл OTA">
 <small>При загрузке включатся помпа и оба канала обдува на 100%. При перезагрузке охлаждение кратковременно прервётся. Убедитесь, что контур заполнен и оборудование не зависит от охлаждения. Не отключайте питание.</small>
@@ -43,6 +53,13 @@ async function refresh(){
  const v=JSON.parse(await api('device'));
  if(!info)el('mode').value=v.mode;
  info=v;
+ const b=JSON.parse(await api('ble'));
+ el('bleLink').textContent=b.name+' · '+(b.connected?'подключено':b.advertising?'идёт объявление BLE':'ожидание объявления')+
+   (b.profile==='CWC'&&b.connected?(b.authorized?' · вход выполнен':' · ожидается ключ'):'');
+ el('bleCounters').textContent='Получено: '+b.rx+' · Уведомления: '+b.tx+ ' · Ошибки объявления: '+b.advErrors+' · Потери: '+b.dropped+' · Ошибки ключа или настройки: '+b.rejected+
+   (b.age>=0&&b.opcode?' · Последний код 0x'+b.opcode.toString(16).padStart(2,'0')+', '+b.age+' с назад':'');
+ el('bleAccess').textContent=(b.custom?'Отдельный ключ BLE. ':'Используется Access key. ')+
+   (b.profile==='Mk1'?'Ключ нужен для настройки Wi-Fi. Управление Mk1 открыто.':'Ключ используется для входа в OUWCC и настройки Wi-Fi.');
  el('summary').textContent='Версия '+v.version+' · '+v.build+' · '+v.uptime+' с работы · свободно '+Math.round(v.heap/1024)+' КиБ RAM';
  el('link').textContent=(v.connected?v.ssid+' · '+v.rssi+' дБм':'Нет подключения к роутеру')+' · '+v.ip+(v.mode==2?' · точка '+v.ap:'');
  el('variant').textContent='Выберите cooler-'+v.build+'-ota.bin из доверенного источника.';
@@ -54,6 +71,15 @@ function action(id,fn){el(id).onclick=async()=>{
  document.querySelectorAll('button').forEach(b=>b.disabled=true);
  try{await fn()}catch(e){say('Ошибка: '+e.message)}finally{busy=false;document.querySelectorAll('button').forEach(b=>b.disabled=false)}
 }}
+for(const [id,op] of [['bleDisconnect','disconnect'],['bleReset','reset'],['bleSave','key']]) action(id,async()=>{
+ const data={action:op};
+ if(op==='key'){
+  data.key=el('bleSecret').value;
+  if(!/^[a-fA-F0-9]{16}$/.test(data.key))throw Error('Введите 16 шестнадцатеричных символов');
+ }
+ if(!confirm((op==='reset'?'Вернуть исходный ключ Bluetooth? ':op==='key'?'Заменить ключ Bluetooth? ':'')+'Соединение BLE будет прервано.'))return;
+ await api('ble',data);el('bleSecret').value='';say('Готово. Для подключения заново выберите устройство.');
+});
 action('scan',async()=>{
  say('Поиск сетей…');let s;
  do{s=await api('scan',{});if(s==='wait')await new Promise(r=>setTimeout(r,700))}while(s==='wait');
@@ -102,4 +128,3 @@ action('restore',async()=>{
 });
 refresh();setInterval(refresh,3000);
 </script></html>)UI";
-

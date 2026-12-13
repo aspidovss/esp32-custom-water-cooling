@@ -25,7 +25,21 @@ The protocol information used in this project was obtained by reverse engineerin
 
 > **Flow is simulated.** The controller reports normal flow whenever the pump relay is commanded on. It cannot detect a stalled pump, a blockage or a leak. Fan percentages represent PWM duty, not measured RPM. Verify circulation independently before applying a heat load.
 
-## Install firmware 1.1.0
+## Bluetooth troubleshooting and Wi-Fi setup · 1.2.0
+
+Open **/settings → Bluetooth** to check advertising, connection, packet counts, dropped messages and authentication errors. Disconnect restarts discovery and clears counters. Reset also removes the optional BLE key and restores the original Access key for BLE. Neither operation restarts cooling or erases Wi-Fi or IR settings. Set a separate 16-character hexadecimal BLE key only on a trusted network. Web login and access point credentials remain unchanged. Legacy Mk1 cooling remains open.
+
+Close other BLE clients before using the setup script. The scan command also works with older firmware. Network provisioning requires 1.2.0. The script prompts privately for the BLE key and network password. Keep the access point enabled until the router connection works.
+
+~~~powershell
+python -m pip install bleak cryptography
+python .\cwc_wifi.py --scan
+python .\cwc_wifi.py
+~~~
+
+For CWC Legacy use python .\cwc_wifi.py --legacy in the last step. Add --client-only to disable the access point after a successful connection. The [OUWCC developer guide](OUWCC-1.2.md) describes Windows rediscovery and the encrypted provisioning protocol.
+
+## Install firmware 1.2.0
 
 | Build | First installation | Web update |
 |---|---|---|
@@ -71,7 +85,7 @@ If you prefer the prebuilt USB image, flash it at offset `0x0` with an ESP32 fla
 3. Open [settings](http://192.168.4.1/settings) to select a 2.4 GHz network. The ESP32 keeps the previous profile if the new connection fails within 25 seconds. Hold the encoder button for 10 seconds to restore the access point on hardware builds.
 4. Choose the matching Bluetooth profile.
    - **Legacy** — Select **CoolingSystem LCT21001** in Control Center. If the same device was previously saved as CWC1.0, remove the old pairing in the app and scan again. The app may immediately apply a cooling profile.
-   - **Standard** — Select **CWC1.0** in a version of Open Uniwill Control Center that supports the native CWC profile. Enter the 16-character access key from the serial monitor.
+   - **Standard** — Select **CWC1.0** in a version of Open Uniwill Control Center that supports the native CWC profile. Enter the configured BLE key or the 16-character access key from the serial monitor.
 
 ### Standard BLE connection check
 
