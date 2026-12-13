@@ -1,4 +1,4 @@
-# ESP32 Custom Water Cooling · Legacy
+# ESP32 Custom Water Cooling
 
 [Русская версия](README.ru.md) · [Wiring diagram](wiring.svg) · [Relay connections](wiring-relay.svg) · [Enclosure models](STL/)
 
@@ -25,15 +25,21 @@ The protocol information used in this project was obtained by reverse engineerin
 
 > **Flow is simulated.** The controller reports normal flow whenever the pump relay is commanded on. It cannot detect a stalled pump, a blockage or a leak. Fan percentages represent PWM duty, not measured RPM. Verify circulation independently before applying a heat load.
 
-## Install Legacy 1.1.0
+## Install firmware 1.1.0
 
-[USB image](firmware/cooler-legacy.bin) · [OTA image](firmware/cooler-legacy-ota.bin) · [Russian Legacy guide](README-Legacy.md)
+| Build | First installation | Web update |
+|---|---|---|
+| Standard hardware | [USB image](firmware/cooler-hardware.bin) | [OTA image](firmware/cooler-hardware-ota.bin) |
+| Emulation | [USB image](firmware/cooler-emulation.bin) | [OTA image](firmware/cooler-emulation-ota.bin) |
+| Legacy Mk1 | [USB image](firmware/cooler-legacy.bin) | [OTA image](firmware/cooler-legacy-ota.bin) |
 
 > **Legacy accepts BLE commands without a key.** Anyone nearby with a compatible BLE client can stop or start the pump and radiator fans. Use this profile only in a controlled environment. The web interface still requires the access key.
 
+Emulation runs real Wi-Fi, BLE and web services on the ESP32 while simulating the pump, fans and IR commands. Use `esp32-emulation` instead of `esp32dev` in the build and upload commands to try it.
+
 ### Build and flash over USB
 
-Use a classic ESP32 DevKit/WROOM with 4 MB of flash. Install PlatformIO with the Espressif 32 platform. Run each command separately in PowerShell.
+Use a classic ESP32 DevKit/WROOM with 4 MB of flash. Install PlatformIO with the Espressif 32 platform. The Legacy branch contains all three build environments. Run each command separately in PowerShell.
 
 ```powershell
 git clone --branch Legacy https://github.com/aspidovss/esp32-custom-water-cooling.git
@@ -47,11 +53,12 @@ $pio = "$env:USERPROFILE\.platformio\penv\Scripts\pio.exe"
 & "$env:USERPROFILE\.platformio\penv\Scripts\python.exe" .\migrate_usb.py COM3 hardware
 ```
 
-After any required migration, build and upload the selected firmware.
+After any required migration, select one environment. The example builds Standard. For Legacy set `$build = "esp32-legacy"` instead. For emulation use `$build = "esp32-emulation"`.
 
 ```powershell
-& $pio run -e esp32-legacy
-& $pio run -e esp32-legacy -t upload --upload-port COM3
+$build = "esp32dev"
+& $pio run -e $build
+& $pio run -e $build -t upload --upload-port COM3
 & $pio device monitor --port COM3 --baud 115200
 ```
 
@@ -62,13 +69,28 @@ If you prefer the prebuilt USB image, flash it at offset `0x0` with an ESP32 fla
 1. Keep the system free of heat load during setup. An ordinary reset turns the outputs off. Open the serial monitor at 115200 baud and press EN to see the access key. Keep it private.
 2. Connect to `Cooler-XXXXXX` using that key. Open [the local web interface](http://192.168.4.1/) and sign in as `admin` with the same key. The web interface is in Russian.
 3. Open [settings](http://192.168.4.1/settings) to select a 2.4 GHz network. The ESP32 keeps the previous profile if the new connection fails within 25 seconds. Hold the encoder button for 10 seconds to restore the access point on hardware builds.
-4. Select **CoolingSystem LCT21001** in Control Center. If the same device was previously saved as CWC1.0, remove the old pairing in the app and scan again. The app may immediately apply a cooling profile.
+4. Choose the matching Bluetooth profile.
+   - **Legacy** — Select **CoolingSystem LCT21001** in Control Center. If the same device was previously saved as CWC1.0, remove the old pairing in the app and scan again. The app may immediately apply a cooling profile.
+   - **Standard** — Select **CWC1.0** in a version of Open Uniwill Control Center that supports the native CWC profile. Enter the 16-character access key from the serial monitor.
+
+### Standard BLE connection check
+
+With Python 3.10 or later, close other BLE clients and run the following commands. The probe asks for the access key and reads status without changing outputs.
+
+```powershell
+python -m pip install bleak
+python .\cwc_probe.py
+```
+
+Use `--wifi off` to disable Wi-Fi while keeping BLE available, `--wifi ap` to restore access point mode or `--wifi client` to use only the saved network.
 
 ### How Mk1 commands map to the hardware
 
 A fan setting of zero opens the radiator relay. Settings of 1%, 50% and 100% map to 50%, 75% and 100% PWM. All four pump voltage presets turn the pump on at full supply voltage. The enclosure fan stays under web or encoder control.
 
 Teach the remote’s Off button in slot 3 and the colors in slots 10–21, left to right. The controller selects the closest learned color for RGB commands. Lighting effects use a static color. Disconnecting BLE preserves the current cooling settings.
+
+[Legacy installation guide in Russian](README-Legacy.md)
 
 ### Web updates
 
