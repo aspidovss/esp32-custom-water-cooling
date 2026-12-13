@@ -141,3 +141,7 @@ Use drivers compatible with 3.3 V GPIO. Keep 5 V and 12 V off the ESP32 signal p
 ## Further reading
 
 The detailed [Russian hardware guide](README.ru.md), [USB migration notes](UPGRADE-1.1.md) and [Standard BLE specification](CWC1.0.md) are included in this repository. The Standard BLE commands and `cwc_probe.py` apply only to the native CWC profile.
+
+## License
+
+This project is released under the [MIT License](LICENSE).
