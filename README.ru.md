@@ -1,6 +1,14 @@
+# CWC Legacy 1.1.0 · ESP32
+
+Эта ветка добавляет сборку для штатного профиля XMG OASIS Mk1 в [Open Uniwill Control Center](https://github.com/aspidovss/open-uniwill-cc). В поиске Bluetooth выберите **CoolingSystem LCT21001**. Для первого перехода используйте USB. Управление охлаждением по BLE открыто для устройств поблизости.
+
+**[Установка и ограничения Legacy](README-Legacy.md)** · [USB](firmware/cooler-legacy.bin) · [OTA только для Legacy](firmware/cooler-legacy-ota.bin) · [Стандартная ветка main](https://github.com/aspidovss/esp32-custom-water-cooling/tree/main)
+
+Ниже приведены общая схема подключения и документация стандартной версии. Команды BLE из CWC1.0.md и cwc_probe.py относятся только к Standard.
+
 # CWC1.0 · Прошивка 1.1.0
 
-**Подключение кастомнных внешниж СЖО для [ControlCenter](https://github.com/aspidovss/open-uniwill-cc) документация и часть кода сгенерированни ИИ**
+**Подключение кастомных внешних СЖО для [ControlCenter](https://github.com/aspidovss/open-uniwill-cc) документация и часть кода сгенерированы ИИ**
 
 **Переход с 1.0** требует однократной загрузки через USB по [инструкции миграции](UPGRADE-1.1.md). До переноса данных не используйте обычную загрузку PlatformIO. [Интеграция OUWCC](CWC1.0.md).
 

@@ -133,7 +133,7 @@ bool allowed() {
 void info() {
     if (!webAuthorized()) return;
     String json="{\"version\":\"" CWC_VERSION "\",\"build\":\"";
-    json+=emulation?"emulation":"hardware";
+    json+=CWC_LEGACY?"legacy":(emulation?"emulation":"hardware");
     json+="\",\"ssid\":"+quoted(network.ssid)+",\"mode\":"+String(network.mode);
     json+=",\"ip\":"+quoted(activeIP().toString())+",\"ap\":"+quoted(deviceName);
     json+=",\"connected\":"+String(stationOnline())+",\"rssi\":"+String(WiFi.RSSI());
@@ -194,7 +194,9 @@ struct UploadState {
     bool started, writing, valid;
 } ota{};
 const char buildMarker[] = 
-#if COOLER_EMULATION
+#if CWC_LEGACY
+    "CWC1.0/esp32/legacy/ota-v1";
+#elif COOLER_EMULATION
     "CWC1.0/esp32/emulation/ota-v1";
 #else
     "CWC1.0/esp32/hardware/ota-v1";
@@ -314,5 +316,3 @@ void deviceRoutes() {
         web.send(200,"text/plain","OK");
     });
 }
-
-

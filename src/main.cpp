@@ -18,7 +18,14 @@
 
 #include <esp_ota_ops.h>
 #include "config.h"
+#ifndef CWC_LEGACY
+#define CWC_LEGACY 0
+#endif
+#if CWC_LEGACY
+#define CWC_VERSION "1.1.0-legacy"
+#else
 #define CWC_VERSION "1.1.0"
+#endif
 extern "C" bool verifyRollbackLater() { return true; }
 #include "web_ui.h"
 
@@ -465,6 +472,7 @@ String statusJson() {
     json.reserve(420);
     json = "{\"emulation\":";
     json += emulation ? "true" : "false";
+    if (CWC_LEGACY) json += ",\"legacy\":true";
     json += String(",\"bleConnected\":") + ((connection.load() & 1) ? "true" : "false");
     json += ",\"pump\":";
     json += pumpOn ? "true" : "false";
@@ -599,7 +607,3 @@ void loop() {
     updateIrTransmission();
     delay(1);
 }
-
-
-
-

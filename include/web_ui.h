@@ -84,7 +84,8 @@ const errors = {empty:'В этой ячейке нет команды.', learnin
   irrange:'Укажите 1–50 кадров или 0,1–10 секунд и паузу 30–500 мс.'};
 function render(state) {
   byId('mode').textContent = state.emulation ? 'Эмуляция на ESP32 · GPIO не управляются' : 'Управление оборудованием';
-  byId('mode').textContent += state.bleConnected ? ' · CWC1.0 подключено' : ' · BLE без подключения';
+  if (state.legacy) byId('mode').textContent += ' · Legacy Mk1 · BLE без ключа';
+  byId('mode').textContent += state.bleConnected ? ' · BLE подключено' : ' · BLE без подключения';
   byId('pump').textContent = state.pump ? 'Включена' : 'Выключена';
   renderFan('fans', 'pwm', 'value', state.fans, state.applied, state.pwm, state.minPwm);
   renderFan('caseFan', 'casePwm', 'caseValue', state.caseFan, state.caseApplied, state.casePwm, state.caseMinPwm);
@@ -207,5 +208,3 @@ request();
 setInterval(() => request(), 350);
 </script></body></html>
 )HTML";
-
-
