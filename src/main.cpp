@@ -26,7 +26,7 @@
 #if CWC_LEGACY
 #define CWC_VERSION "1.4.0-legacy"
 #else
-#define CWC_VERSION "1.5.0"
+#define CWC_VERSION "1.5.1"
 #include <mbedtls/base64.h>
 #include <mbedtls/pkcs5.h>
 #endif
@@ -143,7 +143,7 @@ void initFan(Fan &fan) {
 void setFan(Fan &fan, bool on) {
     if (fan.on == on) return;
     if (on) {
-        writePwm(fan, fan.maximum);
+        writePwm(fan, fan.target ? fan.maximum : 0);
         if (&fan == &radiator) setRelay(config::fanRelay, config::fanRelayActiveLow, true);
         fan.started = millis();
     } else {
@@ -153,8 +153,18 @@ void setFan(Fan &fan, bool on) {
     fan.on = on;
 }
 
+void setFanTarget(Fan &fan, uint8_t target) {
+    const uint8_t next = constrain(target, fan.minimum, fan.maximum);
+    if (fan.on && !fan.target && next) fan.started = millis();
+    fan.target = next;
+}
+
 void updateFan(Fan &fan, uint32_t now) {
     if (!fan.on) return;
+    if (!fan.target) {
+        writePwm(fan, 0);
+        return;
+    }
     const uint32_t elapsed = now - fan.started;
     const uint32_t hold = config::fanBoostMs + (&fan == &radiator ? config::relaySettleMs : 0);
     if (elapsed < hold) {
@@ -229,8 +239,8 @@ void updatePanel(uint32_t now) {
     if (abs(movement) >= 4) {
         if (panelSelection) {
             Fan &fan = panelSelection == 1 ? radiator : enclosure;
-            fan.target = constrain(int(fan.target) + (movement > 0 ? 5 : -5),
-                                   int(fan.minimum), int(fan.maximum));
+            const int target = int(fan.target) + (movement > 0 ? 5 : -5);
+            setFanTarget(fan, constrain(target, 0, 100));
         }
         movement = 0;
     }
@@ -502,7 +512,7 @@ const char *execute(const String &command) {
         uint8_t minimum, maximum;
         if (separator < 0 || !parseNumber(command.substring(start, separator), 100, minimum) ||
             !parseNumber(command.substring(separator + 1), 100, maximum) ||
-            minimum < 1 || minimum > maximum) return "fanRange";
+            maximum == 0 || minimum > maximum) return "fanRange";
         Fan &fan = radiatorLimit ? radiator : enclosure;
         if (fan.minimum == minimum && fan.maximum == maximum) return nullptr;
         const uint16_t range = (uint16_t(minimum) << 8) | maximum;
@@ -510,7 +520,7 @@ const char *execute(const String &command) {
         if (!storageReady || storage.putUShort(key, range) != sizeof(range)) return "storage";
         fan.minimum = minimum;
         fan.maximum = maximum;
-        fan.target = constrain(fan.target, minimum, maximum);
+        setFanTarget(fan, fan.target);
         return nullptr;
     }
 #endif
@@ -518,7 +528,7 @@ const char *execute(const String &command) {
         (command.startsWith("casepwm ") && parseNumber(command.substring(8), 100, value))) {
         Fan &fan = command.startsWith("pwm ") ? radiator : enclosure;
         if (!fan.ready) return "pwm";
-        fan.target = constrain(value, fan.minimum, fan.maximum);
+        setFanTarget(fan, value);
         return nullptr;
     }
     if (command.startsWith("learn ") &&
@@ -652,7 +662,7 @@ void setup() {
             const uint16_t fallback = (uint16_t(fan->minimum) << 8) | fan->maximum;
             const uint16_t range = storage.getUShort(fan == &radiator ? "radRange" : "caseRange", fallback);
             const uint8_t minimum = range >> 8, maximum = range & 0xFF;
-            if (minimum >= 1 && minimum <= maximum && maximum <= 100) {
+            if (maximum >= 1 && minimum <= maximum && maximum <= 100) {
                 fan->minimum = minimum;
                 fan->maximum = maximum;
                 fan->target = constrain(fan->target, minimum, maximum);

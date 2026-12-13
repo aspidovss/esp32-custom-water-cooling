@@ -74,10 +74,9 @@ Outputs snapshot() {
     return {pumpOn,radiator.on,enclosure.on,radiator.target,enclosure.target,emulation};
 }
 void restore(const Outputs &o) {
-    if (o.simulation!=emulation || o.rt<1 || o.rt>100 ||
-        o.bt<1 || o.bt>100) return;
-    radiator.target=constrain(o.rt,radiator.minimum,radiator.maximum);
-    enclosure.target=constrain(o.bt,enclosure.minimum,enclosure.maximum);
+    if (o.simulation!=emulation || o.rt>100 || o.bt>100) return;
+    setFanTarget(radiator,o.rt);
+    setFanTarget(enclosure,o.bt);
     setPump(o.pump);
     setFan(radiator,o.rad);
     setFan(enclosure,o.box);

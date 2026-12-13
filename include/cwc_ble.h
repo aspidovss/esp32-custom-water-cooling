@@ -188,7 +188,7 @@ void processPacket(Packet &packet) {
             Fan &fan = cmd==0x1b ? radiator : enclosure;
             if (en && !fan.ready) return reply(0x7f, cmd, 3);
             if (a>100) return reply(0x7f, cmd, 2);
-            if (en) fan.target = constrain(a, fan.minimum, fan.maximum);
+            if (en) setFanTarget(fan, a);
             setFan(fan, en);
             break;
         }
@@ -214,7 +214,7 @@ void processPacket(Packet &packet) {
             sendNetwork();
             return;
         case 0x47: sendNetwork(); return;
-        case 0x48: reply(cmd, 1, 1, 5, 0, 255); return;
+        case 0x48: reply(cmd, 1, 1, 5, 1, 255); return;
         case 0x49: {
             const size_t n=strlen(network.ssid);
             for (size_t i=0;i==0 || i<n;i+=16) {

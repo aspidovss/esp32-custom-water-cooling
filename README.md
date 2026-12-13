@@ -1,4 +1,4 @@
-# ESP32 Custom Water Cooling · Standard 1.5.0
+# ESP32 Custom Water Cooling · Standard 1.5.1
 
 [Русская версия](README.ru.md) · [Wiring diagram](wiring.svg) · [Relay connections](wiring-relay.svg) · [Enclosure models](STL/)
 
@@ -31,7 +31,7 @@ For the Mk1 profile, see the [Legacy installation guide](README-Legacy.md) and [
 
 ## Fan PWM ranges · 1.5.0
 
-Open **Settings → Fan PWM ranges** to set separate Min and Max values for the radiator and enclosure. Enter whole percentages from 1 to 100. Equal values give a fixed speed whenever the fan is on. The defaults are 50–100% for the radiator and 40–100% for the enclosure. The firmware saves both limits and clamps the current target to the new range. The maximum applies during startup and OTA. Verify each fan starts reliably at the configured maximum and remains stable at the configured minimum. [OUWCC range protocol](OUWCC-1.2.md#fan-pwm-ranges-in-standard-150).
+Open **Settings → Fan PWM ranges** to set separate Min and Max values for the radiator and enclosure. Enter an integer Min from 0 to 100% and Max from 1 to 100%. A target of 0% leaves PWM at zero even when the channel is enabled. Equal values give a fixed speed whenever the fan is on. The defaults are 50–100% for the radiator and 40–100% for the enclosure. The firmware saves both limits and clamps the current target to the new range. The maximum applies during startup and OTA. Verify each fan starts reliably at the configured maximum and remains stable at the configured minimum. [OUWCC range protocol](OUWCC-1.2.md#fan-pwm-ranges-in-standard-150).
 
 ## Pump control · 1.4.0
 
@@ -67,7 +67,7 @@ python .\cwc_wifi.py
 
 Add --client-only to disable the access point after a successful connection. The [OUWCC developer guide](OUWCC-1.2.md) describes Windows rediscovery and the encrypted provisioning protocol.
 
-## Install Standard 1.5.0
+## Install Standard 1.5.1
 
 | Build | First installation | Web update |
 |---|---|---|
@@ -88,7 +88,7 @@ Set-Location esp32-custom-water-cooling
 $pio = "$env:USERPROFILE\.platformio\penv\Scripts\pio.exe"
 ```
 
-**Upgrading from CWC 1.0 with a single application partition?** Migrate to Standard 1.5.0 over USB first. The migration script backs up the old flash and moves the access key and IR records to the new storage location. Use the PlatformIO Python environment from the project root and replace `COM3` with your port. Skip this step on a blank board or a board already using the dual-slot layout.
+**Upgrading from CWC 1.0 with a single application partition?** Migrate to Standard 1.5.1 over USB first. The migration script backs up the old flash and moves the access key and IR records to the new storage location. Use the PlatformIO Python environment from the project root and replace `COM3` with your port. Skip this step on a blank board or a board already using the dual-slot layout.
 
 ```powershell
 & "$env:USERPROFILE\.platformio\penv\Scripts\python.exe" .\migrate_usb.py COM3 hardware
