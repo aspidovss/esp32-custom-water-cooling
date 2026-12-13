@@ -146,7 +146,19 @@ void reply(uint8_t cmd, uint8_t en, uint8_t a=0, uint8_t b=0, uint8_t c=0, uint8
     notifyCwc(bytes, sizeof(bytes));
 }
 
+void publishPump(bool force) {
+    static uint8_t previous[8];
+    const uint8_t flags = (pumpMosfet ? 1 : 0) | (pumpOn ? 2 : 0) | (pumpDrive.ready ? 4 : 0);
+    uint8_t packet[] = {0xfe, 0x4b, flags, pumpDrive.minimum, 100, pumpDrive.target,
+                        pumpMosfet ? pumpDrive.applied : uint8_t(pumpOn ? 100 : 0), 0xef};
+    if (force || memcmp(previous, packet, sizeof(packet))) {
+        notifyCwc(packet, sizeof(packet));
+        memcpy(previous, packet, sizeof(packet));
+    }
+}
+
 void publish(bool force) {
+    publishPump(false);
     static uint8_t previous[8];
     static uint32_t lastMask = UINT32_MAX;
     uint8_t flags = 1 | (pumpOn << 1) | (radiator.on << 2) | (enclosure.on << 3)
@@ -175,7 +187,7 @@ void sendNetwork() {
 void processPacket(Packet &packet) {
     auto p = packet.data;
     if (packet.size == 2 && !memcmp(p, "sw", 2)) {
-        uint8_t version[] = "MCU F/W Version: 1.3";
+        uint8_t version[] = "MCU F/W Version: 1.4";
         notifyCwc(version, sizeof(version)-1);
         return;
     }
@@ -212,7 +224,7 @@ void processPacket(Packet &packet) {
             setFan(fan, en);
             break;
         }
-        case 0x1c: setPump(en); break;
+        case 0x1c: if (!setPump(en)) return reply(0x7f, cmd, 3); break;
         case 0x31: case 0x32: {
             uint8_t meter[] = {0xfe, cmd, 0, uint8_t(pumpOn ? 2 : 0), 0xef};
             return notifyCwc(meter, sizeof(meter));
@@ -234,7 +246,7 @@ void processPacket(Packet &packet) {
             sendNetwork();
             return;
         case 0x47: sendNetwork(); return;
-        case 0x48: reply(cmd, 1, 1, 3, 0, 63); return;
+        case 0x48: reply(cmd, 1, 1, 4, 0, 127); return;
         case 0x49: {
             const size_t n=strlen(network.ssid);
             for (size_t i=0;i==0 || i<n;i+=16) {
@@ -245,6 +257,7 @@ void processPacket(Packet &packet) {
             }
             return;
         }
+        case 0x4b: publishPump(true); return;
         case 0x4a:
             if (!en || a!=0xa5) return reply(0x7f,cmd,2);
             reply(cmd,1);

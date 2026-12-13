@@ -15,12 +15,24 @@ input{vertical-align:middle;max-width:50vw}button:disabled{opacity:.5}#notice{mi
 #ir{min-height:1.5em}
 nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:.95rem;margin-bottom:1.1rem}nav a{color:#096666;text-decoration:underline;text-underline-offset:3px}nav a:first-child{margin-right:auto}nav .languages{display:flex;gap:0;border:1px solid #096666;border-radius:8px;overflow:hidden}nav .languages button{margin:0;border:0;border-radius:0;padding:6px 11px;background:white;color:#096666;cursor:pointer}nav button[aria-pressed=true]{color:white;background:#096666}
 </style></head>
-<body><main><nav><a href="/settings">[[Settings & updates · CWC 1.3.0||Настройки Wi-Fi и обновление · CWC 1.3.0]]</a><a href="https://github.com/aspidovss/esp32-custom-water-cooling" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
+<body><main><nav><a href="/settings">[[Settings & updates · CWC 1.4.0||Настройки Wi-Fi и обновление · CWC 1.4.0]]</a><a href="https://github.com/aspidovss/esp32-custom-water-cooling" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
 <div class="languages" role="group" aria-label="[[Language||Язык]]"><button lang="en" aria-pressed="[[true||false]]" onclick="changeLanguage('en')">EN</button><button lang="ru" aria-pressed="[[false||true]]" onclick="changeLanguage('ru')">RU</button></div></nav>
 <h1>[[Cooling controller||Контроллер охлаждения]]</h1>
 <p id="mode" role="status">[[Connecting…||Подключение…]]</p>
 <section><h2>[[Pump||Помпа]]</h2><p id="pump">[[Connecting…||Подключение…]]</p>
-<button data-command="pump on">[[Turn on||Включить]]</button><button data-command="pump off">[[Turn off||Выключить]]</button></section>
+<button data-command="pump on">[[Turn on||Включить]]</button><button data-command="pump off">[[Turn off||Выключить]]</button>
+<p><label>[[Pump control||Режим управления помпой]] <select id="pumpMode">
+<option value="relay">[[Relay||Реле]]</option>
+<option value="mosfet">MOSFET PWM</option>
+</select></label></p>
+<small>[[Stop the pump to change the mode. Use PWM only with a compatible pump.||Выключите помпу перед сменой режима. Используйте ШИМ только с совместимой помпой.]]</small>
+<div id="pumpControls" hidden>
+<p><label>[[Minimum PWM (%)||Минимальный ШИМ (%)]] <input id="pumpMinimum" type="number" min="1" max="100" step="1" required></label>
+<button id="pumpMinimumApply">[[Save minimum||Сохранить минимум]]</button></p>
+<p><label>PWM <input id="pumpPwm" type="range" min="70" max="100" value="100">
+<output id="pumpValue" for="pumpPwm">100%</output></label>
+<button id="pumpApply">[[Apply||Применить]]</button>
+<span id="pumpApplied"></span></p></div></section>
 <section><h2>[[Radiator fans||Вентиляторы СЖО]]</h2><p id="fans">[[Connecting…||Подключение…]]</p>
 <button data-command="fans on">[[Power on||Подать питание]]</button><button data-command="fans off">[[Power off||Отключить питание]]</button>
 <p><label>[[PWM||ШИМ]] <input id="pwm" type="range" min="0" max="100" value="0">
@@ -81,7 +93,9 @@ const keyButtons = keys.map(([face, name, color, ink], index) => {
   byId('remote').append(button);
   return {button, mark};
 });
-const errors = {empty:'[[No command saved here.||В этой ячейке нет команды.]]', learning:'[[Wait for recording to finish.||Сначала дождитесь окончания записи.]]',
+const errors = {
+  pumpRunning:'[[Stop the pump before changing its control mode.||Выключите помпу перед сменой режима.]]',
+  pumpRange:'[[Select a PWM value within the displayed range.||Выберите ШИМ в допустимом диапазоне.]]',empty:'[[No command saved here.||В этой ячейке нет команды.]]', learning:'[[Wait for recording to finish.||Сначала дождитесь окончания записи.]]',
   storage:'[[Storage unavailable.||Хранилище недоступно.]]', pwm:'[[PWM output unavailable.||Выход ШИМ недоступен.]]', idle:'[[Select a button to record first.||Сначала выберите клавишу для записи.]]',
   sending:'[[Wait for transmission to finish or press Stop.||Дождитесь окончания передачи или нажмите «Остановить».]]',
   irrange:'[[Use 1–50 frames or 0.1–10 seconds and a gap of 30–500 ms.||Укажите 1–50 кадров или 0,1–10 секунд и паузу 30–500 мс.]]'};
@@ -90,6 +104,16 @@ function render(state) {
   if (state.legacy) byId('mode').textContent += ' [[· Legacy Mk1 · open BLE||· Legacy Mk1 · BLE без ключа]]';
   byId('mode').textContent += state.bleConnected ? ' [[· BLE connected||· BLE подключено]]' : ' [[· Waiting for a BLE client||· ожидание подключения BLE]]';
   byId('pump').textContent = state.pump ? '[[On||Включена]]' : '[[Off||Выключена]]';
+  byId('pumpMode').value = state.pumpMode;
+  byId('pumpMode').disabled = state.pump || !state.pumpPwmReady;
+  byId('pumpControls').hidden = state.pumpMode !== 'mosfet';
+  byId('pumpPwm').min = state.pumpMinimum;
+  if (!editing.has('pumpMinimum')) byId('pumpMinimum').value = state.pumpMinimum;
+  if (!editing.has('pumpPwm')) {
+    byId('pumpPwm').value = state.pumpPwm;
+    byId('pumpValue').textContent = state.pumpPwm + '%';
+  }
+  byId('pumpApplied').textContent = '[[Applied||Фактически]] ' + state.pumpApplied + '%';
   renderFan('fans', 'pwm', 'value', state.fans, state.applied, state.pwm, state.minPwm);
   renderFan('caseFan', 'casePwm', 'caseValue', state.caseFan, state.caseApplied, state.casePwm, state.caseMinPwm);
   irState = state;
@@ -184,6 +208,19 @@ function bindSlider(input, output, apply, command) {
     request(command + ' ' + byId(input).value);
   };
 }
+byId('pumpMode').onchange = () => {
+  editing.delete('pumpPwm');
+  request('pump mode ' + byId('pumpMode').value);
+};
+byId('pumpMinimum').oninput = () => editing.add('pumpMinimum');
+byId('pumpMinimumApply').onclick = () => {
+  const minimum = byId('pumpMinimum');
+  if (!minimum.reportValidity()) return;
+  editing.delete('pumpMinimum');
+  editing.delete('pumpPwm');
+  request('pumpmin ' + minimum.valueAsNumber);
+};
+bindSlider('pumpPwm', 'pumpValue', 'pumpApply', 'pumppwm');
 bindSlider('pwm', 'value', 'apply', 'pwm');
 bindSlider('casePwm', 'caseValue', 'caseApply', 'casepwm');
 byId('record').onchange = renderRemote;

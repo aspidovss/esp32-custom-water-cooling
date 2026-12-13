@@ -4,6 +4,9 @@
 
 namespace config {
 constexpr uint8_t pumpRelay = 25;
+constexpr uint8_t pumpPwm = 16;
+constexpr bool pumpPwmInverted = false;
+constexpr uint8_t pumpMinimum = 70;
 constexpr uint8_t fanRelay = 26;
 constexpr uint8_t fanPwm = 27;
 constexpr uint8_t casePwm = 23;

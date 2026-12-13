@@ -47,3 +47,14 @@ Reference implementation [cwc_wifi.py](cwc_wifi.py), functions encode_profile an
 - Check no remembered key, wrong key, a custom key, reset to Access key and client reconnect after a firmware restart. During web BLE reset verify that pump and fan outputs remain unchanged.
 - Test a Cyrillic SSID, 32-byte SSID, 63-byte password, open network, bad tag, stale nonce, reordered fragments and a wrong router password. Check the old profile survives failure and the new one survives a normal reboot.
 - Retest Standard 1.1, original Mk1 and Mk2. The tests in tests/test_wifi.py exercise a simulated responder. Physical Windows and ESP32 acceptance testing remains necessary.
+
+## Pump status in Standard 1.4.0
+
+After authorization, check bit 6 (0x40) of the capabilities reported by command 0x48. When set, request pump telemetry once and accept asynchronous notifications of the same type whenever the values change. Existing pump on/off and simulated flow frames keep their formats.
+
+| Frame | Fields |
+|---|---|
+| Request | FE 4B 00 00 00 00 00 EF |
+| Notification | FE 4B flags min max target applied EF |
+
+Flags encode MOSFET mode in bit 0, pump on in bit 1 and PWM output ready in bit 2. The four values are whole percent. In MOSFET mode, enable the pump PWM display and use the minimum and maximum from this notification. In relay mode, retain just the on/off control. The applied field is 0 or 100 in relay mode and tracks firmware PWM output in MOSFET mode. During start-up, it can exceed the target. For example, FE 4B 07 46 64 50 64 EF describes an active MOSFET pump at 100%, with limits 70–100% and target 80%. The lower limit and target are configured in the web interface. Firmware 1.4.0 does not define a BLE write command to change them.

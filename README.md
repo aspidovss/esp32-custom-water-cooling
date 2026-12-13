@@ -1,4 +1,4 @@
-# ESP32 Custom Water Cooling · Standard 1.3.0
+# ESP32 Custom Water Cooling · Standard 1.4.0
 
 [Русская версия](README.ru.md) · [Wiring diagram](wiring.svg) · [Relay connections](wiring-relay.svg) · [Enclosure models](STL/)
 
@@ -24,6 +24,14 @@ The protocol information used in this project was obtained by reverse engineerin
 - Provides a local web interface, Wi-Fi setup, firmware updates, an OLED display and a rotary encoder.
 
 > **Flow is simulated.** The controller reports normal flow whenever the pump relay is commanded on. It cannot detect a stalled pump, a blockage or a leak. Fan percentages represent PWM duty, not measured RPM. Verify circulation independently before applying a heat load.
+
+## Pump control · 1.4.0
+
+[Pump wiring diagram](wiring-pump.svg)
+
+On the main web page, turn the pump off and choose **Relay** or **MOSFET PWM** in the Pump section. Relay is the default on existing installations and uses GPIO25. In MOSFET mode, wire the PWM input to GPIO16 and connect the controller ground to the ESP32 ground. Use a single power path to the pump. The firmware keeps the unused pump output off. GPIO16 must be available on your ESP32 module. Check the [Espressif pin notes](https://documentation.espressif.com/esp32-wroom-32e_esp32-wroom-32ue_datasheet_en.pdf#page=12) if the module has PSRAM.
+
+The MOSFET mode uses 1 kHz PWM. It starts at 100% for two seconds and ramps to the saved setting over 1.5 seconds. The default range is 70–100%, with an initial target of 100%. **Minimum PWM** sets the lower bound between 1% and 100%. Raising it above the current target raises the target too. Confirm that your pump supports PWM on its power input and verify stable circulation before lowering the setting. The displayed value is PWM duty and the BLE flow status is simulated. The mode, minimum and target survive restarts. [OUWCC pump status protocol](OUWCC-1.2.md#pump-status-in-standard-140). Web, BLE and encoder on/off controls all use the selected output.
 
 ## Web interface · 1.3.0
 
@@ -51,7 +59,7 @@ python .\cwc_wifi.py
 
 Add --client-only to disable the access point after a successful connection. The [OUWCC developer guide](OUWCC-1.2.md) describes Windows rediscovery and the encrypted provisioning protocol.
 
-## Install Standard 1.3.0
+## Install Standard 1.4.0
 
 | Build | First installation | Web update |
 |---|---|---|
@@ -72,7 +80,7 @@ Set-Location esp32-custom-water-cooling
 $pio = "$env:USERPROFILE\.platformio\penv\Scripts\pio.exe"
 ```
 
-**Upgrading from CWC 1.0 with a single application partition?** Migrate to Standard 1.3.0 over USB first. The migration script backs up the old flash and moves the access key and IR records to the new storage location. Use the PlatformIO Python environment from the project root and replace `COM3` with your port. Skip this step on a blank board or a board already using the dual-slot layout.
+**Upgrading from CWC 1.0 with a single application partition?** Migrate to Standard 1.4.0 over USB first. The migration script backs up the old flash and moves the access key and IR records to the new storage location. Use the PlatformIO Python environment from the project root and replace `COM3` with your port. Skip this step on a blank board or a board already using the dual-slot layout.
 
 ```powershell
 & "$env:USERPROFILE\.platformio\penv\Scripts\python.exe" .\migrate_usb.py COM3 hardware
