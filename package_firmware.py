@@ -1,4 +1,4 @@
-"""Run with the PlatformIO Python interpreter after building both environments."""
+"""Run with the PlatformIO Python interpreter after building the selected environments."""
 from pathlib import Path
 import subprocess
 import sys
@@ -10,7 +10,13 @@ tool = packages/"tool-esptoolpy/esptool.py"
 boot = packages/"framework-arduinoespressif32/tools/partitions/boot_app0.bin"
 
 if __name__ == "__main__":
-    for env, variant in (("esp32dev", "hardware"), ("esp32-emulation", "emulation")):
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--legacy", action="store_true", help="Package only esp32-legacy")
+    variants = [("esp32dev", "hardware"), ("esp32-emulation", "emulation")]
+    if parser.parse_args().legacy:
+        variants = [("esp32-legacy", "legacy")]
+    for env, variant in variants:
         build = root/".pio/build"/env
         out = root/"firmware"
         out.mkdir(exist_ok=True)

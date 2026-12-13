@@ -7,8 +7,13 @@ struct Packet {
 QueueHandle_t inbox;
 BLECharacteristic *tx;
 uint32_t session;
+#if CWC_LEGACY
+constexpr char bluetoothName[] = "CoolingSystem LCT21001";
+#else
+constexpr char bluetoothName[] = "CWC1.0";
 bool authorized, pendingChallenge;
 uint8_t nonce[16];
+#endif
 
 struct LinkCallbacks : BLEServerCallbacks {
     void onConnect(BLEServer *) override { ++connection; }
@@ -27,7 +32,7 @@ struct InputCallbacks : BLECharacteristicCallbacks {
 void startBluetooth() {
     inbox = xQueueCreate(12, sizeof(Packet));
     if (!inbox) return;
-    BLEDevice::init("CWC1.0");
+    BLEDevice::init(bluetoothName);
     auto server = BLEDevice::createServer();
     server->setCallbacks(new LinkCallbacks());
     auto service = server->createService("6e400001-b5a3-f393-e0a9-e50e24dcca9e");
@@ -42,7 +47,7 @@ void startBluetooth() {
     adv->addServiceUUID(service->getUUID());
     adv->setScanResponse(true);
     adv->start();
-    Serial.println("BLE: CWC1.0");
+    Serial.printf("BLE: %s\n", bluetoothName);
 }
 
 void notifyCwc(uint8_t *bytes, size_t size) {
@@ -50,6 +55,9 @@ void notifyCwc(uint8_t *bytes, size_t size) {
     tx->setValue(bytes, size);
     tx->notify();
 }
+#if CWC_LEGACY
+#include "legacy_mk1.h"
+#else
 void reply(uint8_t cmd, uint8_t en, uint8_t a=0, uint8_t b=0, uint8_t c=0, uint8_t d=0) {
     uint8_t bytes[] = {0xfe, cmd, en, a, b, c, d, 0xef};
     notifyCwc(bytes, sizeof(bytes));
@@ -170,6 +178,8 @@ void processPacket(Packet &packet) {
     publish(true);
 }
 
+#endif
+
 void updateBluetooth() {
     if (!inbox) return;
     static uint32_t changedAt;
@@ -177,7 +187,11 @@ void updateBluetooth() {
     uint32_t current = connection.load();
     if (current != session) {
         session = current;
+#if CWC_LEGACY
+        pendingColor=0;
+#else
         authorized = pendingChallenge = false;
+#endif
         restart = !(session & 1);
         changedAt = millis();
     }
@@ -188,14 +202,17 @@ void updateBluetooth() {
     Packet packet;
     if (xQueueReceive(inbox, &packet, 0) && packet.session == session &&
         (session & 1) && connection.load() == session) processPacket(packet);
+#if CWC_LEGACY
+    if (pendingColor && !learningSlot && !irTx.active) {
+        startIr(pendingColor, config::irDefaultFrames, 0, config::irDefaultGapMs);
+        pendingColor=0;
+    }
+#else
     static uint32_t last;
     if (authorized && millis()-last >= 150) {
         last = millis();
         publish(false);
         if (lastNetwork != networkRevision) sendNetwork();
     }
+#endif
 }
-
-
-
-
