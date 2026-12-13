@@ -1,5 +1,7 @@
 #pragma once
+#if CWC_LEGACY
 #include "settings_ui.h"
+#endif
 struct Network {
     uint8_t mode;
     char ssid[33], password[64];
@@ -138,7 +140,12 @@ void info() {
     json+=",\"ip\":"+quoted(activeIP().toString())+",\"ap\":"+quoted(deviceName);
     json+=",\"connected\":"+String(stationOnline())+",\"rssi\":"+String(WiFi.RSSI());
     json+=",\"uptime\":"+String(millis()/1000)+",\"heap\":"+String(ESP.getFreeHeap());
-    json+=",\"result\":"+quoted(result)+"}";
+    json+=",\"result\":"+quoted(result);
+#if !CWC_LEGACY
+
+    json+=",\"webUser\":"+quoted(identity.user);
+#endif
+    json+="}";
     web.send(200,"application/json",json);
 }
 void configure() {
@@ -220,17 +227,19 @@ void uploadChunk() {
     auto &file=web.upload();
     if (file.status==UPLOAD_FILE_START) {
         if (ota.started) { ota.valid=false; return; }
-        if (!web.authenticate("admin",accessKey) || web.header("X-Controller-Command")!="1" ||
+        if (!webLogin() || web.header("X-Controller-Command")!="1" ||
             trying || applyPending || !storageReady || irTx.active || learningSlot ||
             file.name!="firmware" || !file.filename.endsWith(".bin")) return;
         uploadLocked=true;
         ota.started=true;
         ota.before=snapshot();
         setPump(true);
+#if CWC_LEGACY
         if (pumpMosfet && pumpOn) {
             pumpDrive.started = millis();
             writePwm(pumpDrive, 100);
         }
+#endif
         setFan(radiator,true);
         setFan(enclosure,true);
         writePwm(radiator,100);
@@ -308,6 +317,9 @@ void deviceRoutes() {
         web.send(200,"text/plain","OK");
     });
     web.on("/settings",HTTP_GET,[](){
+#if !CWC_LEGACY
+        const char *settingsUi=russianWeb()?settingsUiRU:settingsUiEN;
+#endif
         if (webAuthorized()) web.send_P(200,"text/html; charset=utf-8",settingsUi);
     });
     web.on("/api/device",HTTP_GET,info);

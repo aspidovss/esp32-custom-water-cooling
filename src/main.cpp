@@ -26,10 +26,16 @@
 #if CWC_LEGACY
 #define CWC_VERSION "1.4.0-legacy"
 #else
-#define CWC_VERSION "1.2.0"
+#define CWC_VERSION "1.3.0"
+#include <mbedtls/base64.h>
+#include <mbedtls/pkcs5.h>
 #endif
 extern "C" bool verifyRollbackLater() { return true; }
+#if CWC_LEGACY
 #include "web_ui.h"
+#else
+#include <cwc_pages.h>
+#endif
 
 namespace {
 #ifndef COOLER_EMULATION
@@ -70,6 +76,7 @@ struct Fan {
 Fan radiator(config::fanPwm, 0, config::fanPwmInverted, config::radiatorMinimum, config::radiatorDefault);
 Fan enclosure(config::casePwm, 1, config::casePwmInverted, config::caseMinimum, config::caseDefault);
 
+#if CWC_LEGACY
 Fan pumpDrive(config::pumpPwm, 4, config::pumpPwmInverted, config::pumpMinimum, 100);
 bool pumpMosfet = false;
 bool savePumpPwm(uint8_t minimum, uint8_t target) {
@@ -80,6 +87,7 @@ bool savePumpPwm(uint8_t minimum, uint8_t target) {
     return true;
 }
 
+#endif
 bool occupied[config::irSlots] = {};
 uint8_t learningSlot = 0;
 uint32_t learnStarted = 0;
@@ -161,6 +169,7 @@ void updateFan(Fan &fan, uint32_t now) {
     writePwm(fan, 100 - ((100 - target) * rampElapsed) / config::fanRampMs);
 }
 
+#if CWC_LEGACY
 bool setPump(bool on) {
     if (pumpMosfet) {
         setRelay(config::pumpRelay, config::pumpRelayActiveLow, false);
@@ -173,6 +182,14 @@ bool setPump(bool on) {
     pumpOn = on;
     return true;
 }
+
+#else
+void setPump(bool on) {
+    pumpOn = on;
+    setRelay(config::pumpRelay, config::pumpRelayActiveLow, on);
+}
+
+#endif
 
 bool oledReady = false;
 uint8_t panelSelection = 0;
@@ -450,7 +467,12 @@ const char *execute(const String &command) {
         return nullptr;
     }
     if (command == "pump on" || command == "pump off") {
+#if CWC_LEGACY
         return setPump(command == "pump on") ? nullptr : "pwm";
+#else
+        setPump(command == "pump on");
+        return nullptr;
+#endif
     }
     if (command == "fans on" || command == "fans off" ||
         command == "case on" || command == "case off") {
@@ -462,6 +484,7 @@ const char *execute(const String &command) {
     }
 
     uint8_t value;
+#if CWC_LEGACY
     if (command == "pump mode relay" || command == "pump mode mosfet") {
         const bool next = command.endsWith("mosfet");
         if (next == pumpMosfet) return nullptr;
@@ -484,6 +507,7 @@ const char *execute(const String &command) {
         if (pumpDrive.target == value) return nullptr;
         return savePumpPwm(pumpDrive.minimum, value) ? nullptr : "storage";
     }
+#endif
     if ((command.startsWith("pwm ") && parseNumber(command.substring(4), 100, value)) ||
         (command.startsWith("casepwm ") && parseNumber(command.substring(8), 100, value))) {
         Fan &fan = command.startsWith("pwm ") ? radiator : enclosure;
@@ -517,11 +541,13 @@ String statusJson() {
     json += String(",\"bleConnected\":") + ((connection.load() & 1) ? "true" : "false");
     json += ",\"pump\":";
     json += pumpOn ? "true" : "false";
+#if CWC_LEGACY
     json += pumpMosfet ? ",\"pumpMode\":\"mosfet\"" : ",\"pumpMode\":\"relay\"";
     json += ",\"pumpPwm\":" + String(pumpDrive.target);
     json += ",\"pumpApplied\":" + String(pumpDrive.applied);
     json += ",\"pumpMinimum\":" + String(pumpDrive.minimum);
     json += pumpDrive.ready ? ",\"pumpPwmReady\":true" : ",\"pumpPwmReady\":false";
+#endif
     json += ",\"fans\":";
     json += radiator.on ? "true" : "false";
     json += ",\"pwm\":";
@@ -553,9 +579,15 @@ String statusJson() {
     return json;
 }
 
+#if CWC_LEGACY
+bool webLogin() { return web.authenticate("admin",accessKey); }
+#else
+bool allowed();
+#include "web_access.h"
+#endif
 bool webAuthorized() {
     web.sendHeader("Cache-Control", "no-store");
-    if (web.authenticate("admin", accessKey)) return true;
+    if (webLogin()) return true;
     web.requestAuthentication();
     return false;
 }
@@ -563,9 +595,15 @@ bool webAuthorized() {
 #include "device.h"
 void startWeb() {
     deviceRoutes();
-    const char *headers[] = {"X-Controller-Command"};
-    web.collectHeaders(headers, 1);
+    const char *headers[] = {"X-Controller-Command","Cookie"};
+    web.collectHeaders(headers, 2);
+#if !CWC_LEGACY
+    web.on("/api/login",HTTP_POST,updateWebLogin);
+#endif
     web.on("/", HTTP_GET, [] {
+#if !CWC_LEGACY
+        const char *webUi=russianWeb()?webUiRU:webUiEN;
+#endif
         if (webAuthorized()) web.send_P(200, "text/html; charset=utf-8", webUi);
     });
     web.on("/api/status", HTTP_GET, [] {
@@ -596,12 +634,15 @@ void setup() {
     }
     initFan(radiator);
     initFan(enclosure);
+#if CWC_LEGACY
     initFan(pumpDrive);
+#endif
     if (!emulation) initPanel();
 
     Serial.begin(115200);
     Serial.printf("\nCooler mode: %s\n", emulation ? "emulation" : "hardware");
     storageReady = storage.begin("cooler", false);
+#if CWC_LEGACY
     if (storageReady) {
         pumpMosfet = storage.getBool("pumpMosfet", false);
         const uint16_t settings = storage.getUShort("pumpPwmCfg", (uint16_t(config::pumpMinimum) << 8) | 100);
@@ -612,6 +653,7 @@ void setup() {
             pumpDrive.target = target;
         }
     }
+#endif
     if (storageReady) {
         const uint32_t simulationMask = emulation ? simulationSlots() : 0;
         for (uint8_t i = 0; i < config::irSlots; ++i) {
@@ -637,7 +679,12 @@ void setup() {
         if (storageReady) storage.putString("access", accessKey);
     }
 
+#if !CWC_LEGACY
+    loadWebIdentity();
+    Serial.printf("CWC " CWC_VERSION " Web user: %s\nAccess key: %s\n", identity.user, accessKey);
+#else
     Serial.printf("CWC " CWC_VERSION " Web user: admin\nAccess key: %s\n", accessKey);
+#endif
     startWeb();
     bleRoutes();
     initDevice();
@@ -655,9 +702,14 @@ void loop() {
     const uint32_t now = millis();
     updateFan(radiator, now);
     updateFan(enclosure, now);
+#if CWC_LEGACY
     updateFan(pumpDrive, now);
+#endif
     updatePanel(now);
     updateIr();
+#if !CWC_LEGACY
+    serialWebRecovery();
+#endif
     tickDevice();
     if (webRunning) web.handleClient();
     cleanupUpload();

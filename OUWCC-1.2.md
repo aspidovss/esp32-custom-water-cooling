@@ -28,7 +28,7 @@ Keep the existing A0/A1 login. Use the optional BLE-specific key when configured
 
 Add a Wi-Fi form with SSID, masked password, explicit open-network choice and a Keep access point switch. Show connecting, saved, previous settings restored and unknown after timeout separately. Use the existing authenticated local API and serialize writes with the session lock. Keep passwords out of URLs, logs, configuration files and UI state snapshots. Do not persist the Wi-Fi password on the PC. Pause polling during the transaction, resume afterwards and reread 46, 47 and 49. Mode 0 remains available through the existing 46 command on Standard.
 
-Provide a separate explicit opt-in for CWC Legacy 1.2. Never probe arbitrary original OEM devices with the extension just because they advertise LCT21001. No native CWC login or 48 query exists in Legacy. The standalone script uses --legacy. A configured BLE key protects provisioning but cannot protect the original Mk1 cooling commands.
+Only offer this setup workflow for the CWC1.0 Standard profile. Do not send CWC commands to devices advertising an OEM model name.
 
 ## Wire protocol for network setup
 
@@ -47,3 +47,5 @@ Reference implementation [cwc_wifi.py](cwc_wifi.py), functions encode_profile an
 - Check no remembered key, wrong key, a custom key, reset to Access key and client reconnect after a firmware restart. During web BLE reset verify that pump and fan outputs remain unchanged.
 - Test a Cyrillic SSID, 32-byte SSID, 63-byte password, open network, bad tag, stale nonce, reordered fragments and a wrong router password. Check the old profile survives failure and the new one survives a normal reboot.
 - Retest Standard 1.1, original Mk1 and Mk2. The tests in tests/test_wifi.py exercise a simulated responder. Physical Windows and ESP32 acceptance testing remains necessary.
+
+For the read-only pump PWM status extension in CWC Legacy 1.4.0, see the [Legacy pump setup guide](README-Legacy.md#данные-для-ouwcc). The stock Mk1 connection continues to use its original commands.

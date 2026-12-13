@@ -1,8 +1,8 @@
-# ESP32 Custom Water Cooling
+# ESP32 Custom Water Cooling · Standard 1.3.0
 
 [Русская версия](README.ru.md) · [Wiring diagram](wiring.svg) · [Relay connections](wiring-relay.svg) · [Enclosure models](STL/)
 
-This project aims to let you control any custom liquid cooling system from Control Center using an ESP32. The ESP32 receives commands over Bluetooth Low Energy (BLE) and drives the pump, radiator fans and enclosure fan. The reference build uses a 12 V pump and fans that support PWM on their power lines. Check your hardware before connecting a different cooling system.
+This project aims to let you control any custom liquid cooling system from [Control Center](https://github.com/aspidovss/open-uniwill-cc) using an ESP32. The ESP32 receives commands over Bluetooth Low Energy (BLE) and drives the pump, radiator fans and enclosure fan. The reference build uses a 12 V pump and fans that support PWM on their power lines. Check your hardware before connecting a different cooling system.
 
 **For the original Control Center, use the [Legacy branch](https://github.com/aspidovss/esp32-custom-water-cooling/tree/Legacy).** It emulates the XMG OASIS Mk1 profile. Compatibility with the original Windows application has not yet been confirmed on physical hardware.
 
@@ -15,15 +15,31 @@ This project aims to let you control any custom liquid cooling system from Contr
 
 The protocol information used in this project was obtained by reverse engineering the original liquid cooling controller firmware. This is an independent project. Parts of this repository, including portions of the source code, were generated with AI. **All documentation was generated with AI.**
 
+## Legacy 1.4.0
+
+For the Mk1 profile, see the [Legacy installation guide](README-Legacy.md) and [pump wiring diagram](wiring-pump.svg). The Legacy firmware adds relay or MOSFET PWM selection and a configurable pump minimum. Use the [Legacy USB image](firmware/cooler-legacy.bin) for initial installation and the [Legacy OTA image](firmware/cooler-legacy-ota.bin) for updates within Legacy.
+
 ## What the controller does
 
-- Controls the pump through a relay. Legacy 1.4.0 adds a selectable MOSFET PWM output.
+- Switches the pump on and off through a relay. The pump runs at its supply voltage.
 - Controls the radiator fans as a group. They start at full power for two seconds, then ramp down over 1.5 seconds to a 50–100% PWM setting.
 - Controls the enclosure fan independently at 40–100% PWM. The web interface and encoder work on both branches.
 - Learns and replays 21 infrared remote buttons for lighting.
 - Provides a local web interface, Wi-Fi setup, firmware updates, an OLED display and a rotary encoder.
 
-> **Flow is simulated.** The controller reports normal flow whenever the pump is commanded on. It cannot detect a stalled pump, a blockage or a leak. Fan percentages represent PWM duty, not measured RPM. Verify circulation independently before applying a heat load.
+> **Flow is simulated.** The controller reports normal flow whenever the pump relay is commanded on. It cannot detect a stalled pump, a blockage or a leak. Fan percentages represent PWM duty, not measured RPM. Verify circulation independently before applying a heat load.
+
+## Web interface · 1.3.0
+
+Both pages have an EN / RU selector and a link to this repository. A cookie remembers the language for the current browser and device address. Changing the language reloads the page. A different IP address can have a different language preference.
+
+Open **Settings & updates → Web access → Change username or password**. The first login is `admin` with the original Access key. Enter the current web password and choose a username (1–32 ASCII letters, digits, dots, underscores or hyphens). To keep your password, leave both new password fields blank. Otherwise enter the same new password twice (8–64 printable ASCII characters). After saving, sign in again. If the browser keeps sending the old credentials, open a private window.
+
+The new login covers the entire HTTP interface, including OTA. The username and a salted password verifier persist across restarts. The BLE key, router password and access point key remain unchanged. The controller uses HTTP Basic authentication over unencrypted HTTP. Use a trusted network and a unique password. Firmware earlier than 1.3.0 ignores the new web credentials.
+
+To recover access over USB, open the 115200 baud serial monitor and send `RESET WEB` followed by Enter. This restores `admin` and the original Access key without clearing Wi-Fi, BLE or IR settings. Opening the monitor can reset some boards, so remove the heat load first.
+
+The Standard web templates live in [web/](web/). PlatformIO renders both languages into flash at build time using the `[[English||Russian]]` pairs. No external servers are needed to display the pages.
 
 ## Bluetooth troubleshooting and Wi-Fi setup · 1.2.0
 
@@ -37,21 +53,14 @@ python .\cwc_wifi.py --scan
 python .\cwc_wifi.py
 ~~~
 
-For CWC Legacy use python .\cwc_wifi.py --legacy in the last step. Add --client-only to disable the access point after a successful connection. The [OUWCC developer guide](OUWCC-1.2.md) describes Windows rediscovery and the encrypted provisioning protocol.
+Add --client-only to disable the access point after a successful connection. The [OUWCC developer guide](OUWCC-1.2.md) describes Windows rediscovery and the encrypted provisioning protocol.
 
-## Pump control in Legacy 1.4.0
-
-Stop the pump on the home page and select Relay or MOSFET PWM. Relay uses GPIO25 and is the default. MOSFET PWM uses GPIO16 at 1 kHz and requires a compatible pump and a module that leaves this pin free. Follow the [pump wiring diagram](wiring-pump.svg). The pump starts at 100%, holds for two seconds and ramps to the saved setting over 1.5 seconds. The web minimum is configurable from 1 to 100%, with 70% as the default. Verify stable circulation before lowering the minimum. The selected mode and duty settings persist after reboot.
-
-Stock Mk1 commands still switch the pump on and off. OUWCC can read the PWM settings with the optional request documented in [README-Legacy.md](README-Legacy.md).
-
-## Install firmware
+## Install Standard 1.3.0
 
 | Build | First installation | Web update |
 |---|---|---|
 | Standard hardware | [USB image](firmware/cooler-hardware.bin) | [OTA image](firmware/cooler-hardware-ota.bin) |
 | Emulation | [USB image](firmware/cooler-emulation.bin) | [OTA image](firmware/cooler-emulation-ota.bin) |
-| Legacy Mk1 | [USB image](firmware/cooler-legacy.bin) | [OTA image](firmware/cooler-legacy-ota.bin) |
 
 > **Legacy accepts BLE commands without a key.** Anyone nearby with a compatible BLE client can stop or start the pump and radiator fans. Use this profile only in a controlled environment. The web interface still requires the access key.
 
@@ -59,21 +68,21 @@ Emulation runs real Wi-Fi, BLE and web services on the ESP32 while simulating th
 
 ### Build and flash over USB
 
-Use a classic ESP32 DevKit/WROOM with 4 MB of flash. Install PlatformIO with the Espressif 32 platform. The Legacy branch contains all three build environments. Run each command separately in PowerShell.
+Use a classic ESP32 DevKit/WROOM with 4 MB of flash. Install PlatformIO with the Espressif 32 platform. Run each command separately in PowerShell.
 
 ```powershell
-git clone --branch Legacy https://github.com/aspidovss/esp32-custom-water-cooling.git
+git clone --branch main https://github.com/aspidovss/esp32-custom-water-cooling.git
 Set-Location esp32-custom-water-cooling
 $pio = "$env:USERPROFILE\.platformio\penv\Scripts\pio.exe"
 ```
 
-**Upgrading from CWC 1.0 with a single application partition?** Migrate to Standard 1.1.0 over USB first. The migration script backs up the old flash and moves the access key and IR records to the new storage location. Use the PlatformIO Python environment from the project root and replace `COM3` with your port. Skip this step on a blank board or a board already using the dual-slot layout.
+**Upgrading from CWC 1.0 with a single application partition?** Migrate to Standard 1.3.0 over USB first. The migration script backs up the old flash and moves the access key and IR records to the new storage location. Use the PlatformIO Python environment from the project root and replace `COM3` with your port. Skip this step on a blank board or a board already using the dual-slot layout.
 
 ```powershell
 & "$env:USERPROFILE\.platformio\penv\Scripts\python.exe" .\migrate_usb.py COM3 hardware
 ```
 
-After any required migration, select one environment. The example builds Standard. For Legacy set `$build = "esp32-legacy"` instead. For emulation use `$build = "esp32-emulation"`.
+After any required migration, select one environment. The example builds Standard. For emulation use `$build = "esp32-emulation"`.
 
 ```powershell
 $build = "esp32dev"
@@ -87,10 +96,9 @@ If you prefer the prebuilt USB image, flash it at offset `0x0` with an ESP32 fla
 ### Connect
 
 1. Keep the system free of heat load during setup. An ordinary reset turns the outputs off. Open the serial monitor at 115200 baud and press EN to see the access key. Keep it private.
-2. Connect to `Cooler-XXXXXX` using that key. Open [the local web interface](http://192.168.4.1/) and sign in as `admin` with the same key. The web interface is in Russian.
+2. Connect to `Cooler-XXXXXX` using that key. Open [the local web interface](http://192.168.4.1/) and sign in as `admin` with the same key. English is the default. Choose RU for Russian.
 3. Open [settings](http://192.168.4.1/settings) to select a 2.4 GHz network. The ESP32 keeps the previous profile if the new connection fails within 25 seconds. Hold the encoder button for 10 seconds to restore the access point on hardware builds.
 4. Choose the matching Bluetooth profile.
-   - **Legacy** — Select **CoolingSystem LCT21001** in Control Center. If the same device was previously saved as CWC1.0, remove the old pairing in the app and scan again. The app may immediately apply a cooling profile.
    - **Standard** — Select **CWC1.0** in a version of Open Uniwill Control Center that supports the native CWC profile. Enter the configured BLE key or the 16-character access key from the serial monitor.
 
 ### Standard BLE connection check
@@ -103,14 +111,6 @@ python .\cwc_probe.py
 ```
 
 Use `--wifi off` to disable Wi-Fi while keeping BLE available, `--wifi ap` to restore access point mode or `--wifi client` to use only the saved network.
-
-### How Mk1 commands map to the hardware
-
-A fan setting of zero opens the radiator relay. Settings of 1%, 50% and 100% map to 50%, 75% and 100% PWM. All four pump voltage presets turn the pump on using the mode and PWM target in the web interface. The enclosure fan stays under web or encoder control.
-
-Teach the remote’s Off button in slot 3 and the colors in slots 10–21, left to right. The controller selects the closest learned color for RGB commands. Lighting effects use a static color. Disconnecting BLE preserves the current cooling settings.
-
-[Legacy installation guide in Russian](README-Legacy.md)
 
 ### Web updates
 
