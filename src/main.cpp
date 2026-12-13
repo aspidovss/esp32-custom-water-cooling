@@ -1,0 +1,605 @@
+#include <Arduino.h>
+#include <BLEDevice.h>
+#include <BLE2902.h>
+#include <atomic>
+#include <mbedtls/md.h>
+#include <IRrecv.h>
+#include <IRsend.h>
+#include <IRutils.h>
+#include <Preferences.h>
+#include <SSD1306Ascii.h>
+#include <SSD1306AsciiWire.h>
+#include <WebServer.h>
+#include <WiFi.h>
+#include <Wire.h>
+#include <driver/gpio.h>
+#include <esp_system.h>
+#include <memory>
+
+#include <esp_ota_ops.h>
+#include "config.h"
+#define CWC_VERSION "1.1.0"
+extern "C" bool verifyRollbackLater() { return true; }
+#include "web_ui.h"
+
+namespace {
+#ifndef COOLER_EMULATION
+#define COOLER_EMULATION 0
+#endif
+constexpr bool emulation = COOLER_EMULATION != 0;
+static_assert(config::irSlots <= 32, "Emulation storage uses one bit per slot");
+constexpr uint8_t pwmBits = 8;
+constexpr uint16_t maxDuty = (1U << pwmBits) - 1;
+constexpr uint16_t irBufferSize = 1024;
+constexpr uint32_t maxIrFrameUs = 350000;
+
+WebServer web(80);
+
+Preferences storage;
+IRrecv receiver(config::irRx, irBufferSize, 50);
+IRsend transmitter(config::irTx, config::irTxInverted);
+SSD1306AsciiWire oled;
+
+bool storageReady = false;
+std::atomic<uint32_t> connection{0};
+std::atomic<bool> uploadLocked{false};
+bool pumpOn = false;
+struct Fan {
+    uint8_t pin;
+    uint8_t channel;
+    bool inverted;
+    uint8_t minimum;
+    uint8_t target;
+    bool ready = false;
+    bool on = false;
+    uint8_t applied = 0;
+    uint32_t started = 0;
+
+    Fan(uint8_t pin, uint8_t channel, bool inverted, uint8_t minimum, uint8_t target)
+        : pin(pin), channel(channel), inverted(inverted), minimum(minimum), target(target) {}
+};
+Fan radiator(config::fanPwm, 0, config::fanPwmInverted, config::radiatorMinimum, config::radiatorDefault);
+Fan enclosure(config::casePwm, 1, config::casePwmInverted, config::caseMinimum, config::caseDefault);
+
+bool occupied[config::irSlots] = {};
+uint8_t learningSlot = 0;
+uint32_t learnStarted = 0;
+const char *irStatus = "idle";
+uint8_t irKey = 0;
+struct IrTransmission {
+    uint16_t pulses[irBufferSize];
+    uint16_t length = 0;
+    uint16_t count = 0;
+    uint16_t sent = 0;
+    uint16_t duration = 0;
+    uint16_t gap = 0;
+    uint32_t frameMs = 0;
+    uint32_t started = 0;
+    uint32_t nextFrameAt = 0;
+    bool active = false;
+} irTx;
+char deviceName[24];
+char accessKey[24];
+
+void setRelay(uint8_t pin, bool activeLow, bool on) {
+    if (emulation) return;
+    gpio_set_level(static_cast<gpio_num_t>(pin), on != activeLow);
+}
+
+void initRelay(uint8_t pin, bool activeLow) {
+    setRelay(pin, activeLow, false);
+    pinMode(pin, OUTPUT);
+}
+
+void setPump(bool on) {
+    pumpOn = on;
+    setRelay(config::pumpRelay, config::pumpRelayActiveLow, on);
+}
+
+void writePwm(Fan &fan, uint8_t percent) {
+    if (!fan.ready) return;
+    if (!emulation && fan.applied != percent) {
+        const uint16_t duty = (percent * maxDuty + 50) / 100;
+        ledcWrite(fan.channel, fan.inverted ? maxDuty - duty : duty);
+    }
+    fan.applied = percent;
+}
+
+void initFan(Fan &fan) {
+    if (emulation) {
+        fan.ready = true;
+        return;
+    }
+    gpio_set_level(static_cast<gpio_num_t>(fan.pin), fan.inverted);
+    pinMode(fan.pin, OUTPUT);
+    fan.ready = ledcSetup(fan.channel, config::fanPwmHz, pwmBits) != 0;
+    if (fan.ready) {
+        ledcWrite(fan.channel, fan.inverted ? maxDuty : 0);
+        ledcAttachPin(fan.pin, fan.channel);
+    }
+}
+
+void setFan(Fan &fan, bool on) {
+    if (fan.on == on) return;
+    if (on) {
+        writePwm(fan, 100);
+        if (&fan == &radiator) setRelay(config::fanRelay, config::fanRelayActiveLow, true);
+        fan.started = millis();
+    } else {
+        if (&fan == &radiator) setRelay(config::fanRelay, config::fanRelayActiveLow, false);
+        writePwm(fan, 0);
+    }
+    fan.on = on;
+}
+
+void updateFan(Fan &fan, uint32_t now) {
+    if (!fan.on) return;
+    const uint32_t elapsed = now - fan.started;
+    const uint32_t hold = config::fanBoostMs + (&fan == &radiator ? config::relaySettleMs : 0);
+    if (elapsed < hold) return;
+
+    const uint32_t rampElapsed = elapsed - hold;
+    const uint8_t target = fan.target;
+    if (rampElapsed >= config::fanRampMs) {
+        writePwm(fan, target);
+        return;
+    }
+    writePwm(fan, 100 - ((100 - target) * rampElapsed) / config::fanRampMs);
+}
+
+bool oledReady = false;
+uint8_t panelSelection = 0;
+uint8_t encoderState = 0;
+
+uint8_t readEncoder() {
+    return (digitalRead(config::encoderA) << 1) | digitalRead(config::encoderB);
+}
+
+void initPanel() {
+    pinMode(config::encoderA, INPUT_PULLUP);
+    pinMode(config::encoderB, INPUT_PULLUP);
+    pinMode(config::encoderButton, INPUT_PULLUP);
+    encoderState = readEncoder();
+    if (!Wire.begin(config::oledSda, config::oledScl, 100000)) return;
+    Wire.setTimeOut(10);
+    Wire.beginTransmission(config::oledAddress);
+    oledReady = Wire.endTransmission() == 0;
+    if (oledReady) {
+        oled.begin(&Adafruit128x64, config::oledAddress);
+        oled.setFont(System5x7);
+        oled.clear();
+    }
+}
+
+void drawPanelLine(uint8_t row, const char *line) {
+    static char previous[6][24] = {};
+    if (!strcmp(previous[row], line)) return;
+    snprintf(previous[row], sizeof(previous[row]), "%s", line);
+    oled.setCursor(0, row);
+    oled.print(line);
+    oled.clearToEOL();
+}
+
+void recoverNetwork();
+void updatePanel(uint32_t now) {
+    if (emulation) return;
+    static const int8_t steps[16] = {0, 1, -1, 0, -1, 0, 0, 1, 1, 0, 0, -1, 0, -1, 1, 0};
+    static int8_t movement = 0;
+    const uint8_t next = readEncoder();
+    if ((encoderState ^ next) == 3) movement = 0;
+    else movement += steps[(encoderState << 2) | next];
+    encoderState = next;
+    if (abs(movement) >= 4) {
+        if (panelSelection) {
+            Fan &fan = panelSelection == 1 ? radiator : enclosure;
+            fan.target = constrain(int(fan.target) + (movement > 0 ? 5 : -5),
+                                   int(fan.minimum), 100);
+        }
+        movement = 0;
+    }
+
+    static bool lastReading = false;
+    static bool buttonDown = false;
+    static bool pressed = false;
+    static uint32_t changed = 0;
+    static uint32_t pressedAt = 0;
+    const bool reading = digitalRead(config::encoderButton) == LOW;
+    if (reading != lastReading) {
+        lastReading = reading;
+        changed = now;
+    }
+    if (reading != buttonDown && now - changed >= 30) {
+        buttonDown = reading;
+        if (buttonDown) {
+            pressed = true;
+            pressedAt = now;
+        } else if (pressed) {
+            pressed = false;
+            if (now - pressedAt < 650) panelSelection = (panelSelection + 1) % 3;
+            else if (!panelSelection) setPump(!pumpOn);
+            else {
+                Fan &fan = panelSelection == 1 ? radiator : enclosure;
+                if (fan.ready) setFan(fan, !fan.on);
+            }
+        }
+    }
+
+    if (pressed && now - pressedAt >= 10000) {
+        pressed = false;
+        recoverNetwork();
+    }
+    static uint32_t lastDraw = 0;
+    if (!oledReady || now - lastDraw < 150) return;
+    lastDraw = now;
+    char line[24];
+    snprintf(line, sizeof(line), "%c Pump: %s", panelSelection == 0 ? '>' : ' ', pumpOn ? "ON" : "OFF");
+    drawPanelLine(0, line);
+    snprintf(line, sizeof(line), "%c Rad %3u/%3u%%", panelSelection == 1 ? '>' : ' ',
+             unsigned(radiator.applied), unsigned(radiator.target));
+    drawPanelLine(1, line);
+    snprintf(line, sizeof(line), "%c Case%3u/%3u%%", panelSelection == 2 ? '>' : ' ',
+             unsigned(enclosure.applied), unsigned(enclosure.target));
+    drawPanelLine(2, line);
+    drawPanelLine(3, "Click: select");
+    drawPanelLine(4, "Hold: on/off");
+    String ip = WiFi.status()==WL_CONNECTED ? WiFi.localIP().toString() :
+        (WiFi.getMode() & WIFI_AP ? WiFi.softAPIP().toString() : String("WiFi OFF / offline"));
+    drawPanelLine(5, ip.c_str());
+}
+
+void slotKey(uint8_t slot, char (&key)[8]) {
+    snprintf(key, sizeof(key), "ir%u", static_cast<unsigned>(slot));
+}
+
+bool validFrame(const uint16_t *pulses, size_t count) {
+    if (count < 6 || count > irBufferSize) return false;
+    uint32_t total = 0;
+    for (size_t i = 0; i < count; ++i) total += pulses[i];
+    return total > 0 && total <= maxIrFrameUs;
+}
+
+void updateIr() {
+    if (!learningSlot) return;
+    if (millis() - learnStarted >= config::irLearnMs) {
+        learningSlot = 0;
+        irStatus = "timeout";
+        if (!emulation) receiver.disableIRIn();
+        return;
+    }
+    if (emulation) return;
+
+    decode_results result{};
+    if (!receiver.decode(&result)) return;
+    if (result.overflow || result.repeat || result.rawlen < 7) {
+        receiver.resume();
+        return;
+    }
+
+    const size_t count = getCorrectedRawLength(&result);
+    std::unique_ptr<uint16_t[]> pulses(resultToRawArray(&result));
+    if (pulses && !validFrame(pulses.get(), count)) {
+        receiver.resume();
+        return;
+    }
+
+    receiver.disableIRIn();
+    char key[8];
+    slotKey(learningSlot, key);
+    const size_t bytes = count * sizeof(uint16_t);
+    if (pulses && storage.putBytes(key, pulses.get(), bytes) == bytes) {
+        occupied[learningSlot - 1] = true;
+        irStatus = "saved";
+    } else {
+        irStatus = "failed";
+    }
+    learningSlot = 0;
+}
+
+const char *startIr(uint8_t slot, uint16_t count, uint16_t duration, uint16_t gap) {
+    if (learningSlot) return "learning";
+    if (irTx.active) return "sending";
+    if (!storageReady) return "storage";
+    if (!occupied[slot - 1]) return "empty";
+    irTx.frameMs = 67;
+    if (!emulation) {
+        char key[8];
+        slotKey(slot, key);
+        const size_t bytes = storage.getBytesLength(key);
+        const size_t length = bytes / sizeof(uint16_t);
+        if (!bytes || bytes % sizeof(uint16_t) || length > irBufferSize ||
+            storage.getBytes(key, irTx.pulses, bytes) != bytes || !validFrame(irTx.pulses, length)) {
+            return "storage";
+        }
+        irTx.length = length;
+        uint32_t us = 0;
+        for (size_t i = 0; i < length; ++i) us += irTx.pulses[i];
+        irTx.frameMs = (us + 999) / 1000;
+    }
+    irKey = slot;
+    irTx.sent = 0;
+    irTx.count = count;
+    irTx.duration = duration;
+    irTx.gap = gap;
+    irTx.nextFrameAt = millis();
+    irTx.active = true;
+    irStatus = "sending";
+    return nullptr;
+}
+
+void updateIrTransmission() {
+    if (!irTx.active) return;
+    const uint32_t now = millis();
+    if (int32_t(now - irTx.nextFrameAt) < 0) return;
+    if (!irTx.sent) irTx.started = now;
+    else if (irTx.duration && now - irTx.started + irTx.frameMs > irTx.duration) {
+        irTx.active = false;
+        irStatus = "sent";
+        return;
+    }
+
+    if (!emulation) transmitter.sendRaw(irTx.pulses, irTx.length, config::irCarrierKhz);
+    ++irTx.sent;
+    const uint32_t finished = emulation ? now + irTx.frameMs : millis();
+    irTx.nextFrameAt = finished + irTx.gap;
+    if ((!irTx.duration && irTx.sent >= irTx.count) ||
+        (irTx.duration && irTx.nextFrameAt - irTx.started + irTx.frameMs > irTx.duration)) {
+        irTx.active = false;
+        irStatus = "sent";
+    }
+}
+
+uint32_t simulationSlots() {
+    if (storage.isKey("simKeys")) return storage.getUInt("simKeys", 0);
+    return storage.getUChar("simSlots", 0);
+}
+
+bool parseNumber(const String &value, unsigned maximum, uint8_t &result) {
+    if (value.isEmpty() || value.length() > 3) return false;
+    unsigned number = 0;
+    for (size_t i = 0; i < value.length(); ++i) {
+        const char c = value[i];
+        if (c < '0' || c > '9') return false;
+        number = number * 10 + c - '0';
+    }
+    if (number > maximum) return false;
+    result = number;
+    return true;
+}
+
+const char *parseIrSend(const String &args) {
+    const int first = args.indexOf(' ');
+    uint8_t slot;
+    if (!parseNumber(first < 0 ? args : args.substring(0, first), config::irSlots, slot) || !slot) {
+        return "command";
+    }
+    if (first < 0) return startIr(slot, config::irDefaultFrames, 0, config::irDefaultGapMs);
+
+    const int second = args.indexOf(' ', first + 1);
+    const int third = second < 0 ? -1 : args.indexOf(' ', second + 1);
+    if (third < 0) return "command";
+    const String mode = args.substring(first + 1, second);
+    const String amountText = args.substring(second + 1, third);
+    const String gapText = args.substring(third + 1);
+    const auto decimal = [](const String &value) -> unsigned {
+        if (value.isEmpty() || value.length() > 5) return 0;
+        unsigned result = 0;
+        for (unsigned i = 0; i < value.length(); ++i) {
+            if (value[i] < '0' || value[i] > '9') return 0;
+            result = result * 10 + value[i] - '0';
+        }
+        return result;
+    };
+    const unsigned amount = decimal(amountText);
+    const unsigned gap = decimal(gapText);
+    if (gap < 30 || gap > 500) return "irrange";
+    if (mode == "count" && amount >= 1 && amount <= 50) return startIr(slot, amount, 0, gap);
+    if (mode == "time" && amount >= 100 && amount <= 10000) return startIr(slot, 0, amount, gap);
+    return "irrange";
+}
+
+// Both interfaces use the same commands and update the same outputs.
+const char *execute(const String &command) {
+    if (command == "status") return nullptr;
+    if (command == "irstop") {
+        if (learningSlot && !emulation) receiver.disableIRIn();
+        if (learningSlot || irTx.active) irStatus = "stopped";
+        learningSlot = 0;
+        irTx.active = false;
+        return nullptr;
+    }
+    if (command == "sample") {
+        if (!emulation) return "command";
+        updateIr();
+        if (!learningSlot) return "idle";
+        const uint32_t mask = simulationSlots() | (uint32_t(1) << (learningSlot - 1));
+        if (storage.putUInt("simKeys", mask) != sizeof(mask)) {
+            irStatus = "failed";
+            learningSlot = 0;
+            return "storage";
+        }
+        occupied[learningSlot - 1] = true;
+        learningSlot = 0;
+        irStatus = "saved";
+        return nullptr;
+    }
+    if (command == "pump on" || command == "pump off") {
+        setPump(command == "pump on");
+        return nullptr;
+    }
+    if (command == "fans on" || command == "fans off" ||
+        command == "case on" || command == "case off") {
+        Fan &fan = command.startsWith("fans") ? radiator : enclosure;
+        const bool on = command.endsWith(" on");
+        if (on && !fan.ready) return "pwm";
+        setFan(fan, on);
+        return nullptr;
+    }
+
+    uint8_t value;
+    if ((command.startsWith("pwm ") && parseNumber(command.substring(4), 100, value)) ||
+        (command.startsWith("casepwm ") && parseNumber(command.substring(8), 100, value))) {
+        Fan &fan = command.startsWith("pwm ") ? radiator : enclosure;
+        if (!fan.ready) return "pwm";
+        fan.target = max(fan.minimum, value);
+        return nullptr;
+    }
+    if (command.startsWith("learn ") &&
+        parseNumber(command.substring(6), config::irSlots, value) && value > 0) {
+        if (!storageReady) return "storage";
+        if (learningSlot) return "learning";
+        if (irTx.active) return "sending";
+        learningSlot = value;
+        irKey = value;
+        irTx.sent = 0;
+        learnStarted = millis();
+        irStatus = "waiting";
+        if (!emulation) receiver.enableIRIn();
+        return nullptr;
+    }
+    if (command.startsWith("send ")) return parseIrSend(command.substring(5));
+    return "command";
+}
+
+String statusJson() {
+    String json;
+    json.reserve(420);
+    json = "{\"emulation\":";
+    json += emulation ? "true" : "false";
+    json += String(",\"bleConnected\":") + ((connection.load() & 1) ? "true" : "false");
+    json += ",\"pump\":";
+    json += pumpOn ? "true" : "false";
+    json += ",\"fans\":";
+    json += radiator.on ? "true" : "false";
+    json += ",\"pwm\":";
+    json += String(radiator.target);
+    json += ",\"applied\":";
+    json += String(radiator.applied);
+    json += ",\"minPwm\":";
+    json += String(radiator.minimum);
+    json += ",\"caseFan\":";
+    json += enclosure.on ? "true" : "false";
+    json += ",\"casePwm\":";
+    json += String(enclosure.target);
+    json += ",\"caseApplied\":";
+    json += String(enclosure.applied);
+    json += ",\"caseMinPwm\":";
+    json += String(enclosure.minimum);
+    json += ",\"ir\":\"";
+    json += irStatus;
+    json += "\",\"irKey\":";
+    json += String(irKey);
+    json += ",\"irSent\":";
+    json += String(irTx.sent);
+    json += ",\"slots\":[";
+    for (uint8_t i = 0; i < config::irSlots; ++i) {
+        if (i) json += ',';
+        json += occupied[i] ? "true" : "false";
+    }
+    json += "]}";
+    return json;
+}
+
+bool webAuthorized() {
+    web.sendHeader("Cache-Control", "no-store");
+    if (web.authenticate("admin", accessKey)) return true;
+    web.requestAuthentication();
+    return false;
+}
+
+#include "device.h"
+void startWeb() {
+    deviceRoutes();
+    const char *headers[] = {"X-Controller-Command"};
+    web.collectHeaders(headers, 1);
+    web.on("/", HTTP_GET, [] {
+        if (webAuthorized()) web.send_P(200, "text/html; charset=utf-8", webUi);
+    });
+    web.on("/api/status", HTTP_GET, [] {
+        if (webAuthorized()) web.send(200, "application/json", statusJson());
+    });
+    web.on("/api/command", HTTP_POST, [] {
+        if (!webAuthorized()) return;
+        if (web.header("X-Controller-Command") != "1") {
+            web.send(403, "text/plain", "header");
+            return;
+        }
+        const String command = web.arg("command");
+        const char *error = command.length() <= 32 ? execute(command) : "command";
+        if (error) web.send(400, "text/plain", error);
+        else web.send(200, "application/json", statusJson());
+    });
+
+}
+
+#include "cwc_ble.h"
+}  // namespace
+
+void setup() {
+    if (!emulation) {
+        initRelay(config::pumpRelay, config::pumpRelayActiveLow);
+        initRelay(config::fanRelay, config::fanRelayActiveLow);
+        transmitter.begin();
+    }
+    initFan(radiator);
+    initFan(enclosure);
+    if (!emulation) initPanel();
+
+    Serial.begin(115200);
+    Serial.printf("\nCooler mode: %s\n", emulation ? "emulation" : "hardware");
+    storageReady = storage.begin("cooler", false);
+    if (storageReady) {
+        const uint32_t simulationMask = emulation ? simulationSlots() : 0;
+        for (uint8_t i = 0; i < config::irSlots; ++i) {
+            if (emulation) {
+                occupied[i] = (simulationMask & (uint32_t(1) << i)) != 0;
+            } else {
+                char key[8];
+                slotKey(i + 1, key);
+                occupied[i] = storage.getBytesLength(key) > 0;
+            }
+        }
+    }
+
+    snprintf(deviceName, sizeof(deviceName), "Cooler-%06lX",
+             static_cast<unsigned long>(ESP.getEfuseMac() & 0xFFFFFF));
+    const String storedKey = storageReady ? storage.getString("access", "") : String();
+    if (storedKey.length() == 16) {
+        storedKey.toCharArray(accessKey, sizeof(accessKey));
+    } else {
+        const auto first = static_cast<unsigned long>(esp_random());
+        const auto second = static_cast<unsigned long>(esp_random());
+        snprintf(accessKey, sizeof(accessKey), "%08lx%08lx", first, second);
+        if (storageReady) storage.putString("access", accessKey);
+    }
+
+    Serial.printf("CWC " CWC_VERSION " Web user: admin\nAccess key: %s\n", accessKey);
+    startWeb();
+    initDevice();
+    if (config::enableBluetooth) {
+        startBluetooth();
+    }
+}
+
+void loop() {
+    static IPAddress lastStationIp;
+    if (WiFi.status() == WL_CONNECTED && WiFi.localIP() != lastStationIp) {
+        lastStationIp = WiFi.localIP();
+        Serial.printf("Home network: http://%s/\n", lastStationIp.toString().c_str());
+    }
+    const uint32_t now = millis();
+    updateFan(radiator, now);
+    updateFan(enclosure, now);
+    updatePanel(now);
+    updateIr();
+    tickDevice();
+    if (webRunning) web.handleClient();
+    cleanupUpload();
+    if (restartPending) { delay(400); ESP.restart(); }
+    updateBluetooth();
+    updateIrTransmission();
+    delay(1);
+}
+
+
+
+

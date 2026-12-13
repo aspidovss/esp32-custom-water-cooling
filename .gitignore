@@ -1,0 +1,4 @@
+.pio/
+include/wifi_local.h
+backups/
+__pycache__/
