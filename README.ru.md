@@ -12,11 +12,11 @@ python .\cwc_wifi.py
 
 [Инструкция разработчику OUWCC](OUWCC-1.2.md)
 
-# CWC Legacy 1.2.0 · ESP32
+# CWC Legacy 1.4.0 · ESP32
 
 Эта ветка добавляет сборку для штатного профиля XMG OASIS Mk1 в [Open Uniwill Control Center](https://github.com/aspidovss/open-uniwill-cc). В поиске Bluetooth выберите **CoolingSystem LCT21001**. Для первого перехода используйте USB. Управление охлаждением по BLE открыто для устройств поблизости.
 
-**[Установка и ограничения Legacy](README-Legacy.md)** · [USB](firmware/cooler-legacy.bin) · [OTA только для Legacy](firmware/cooler-legacy-ota.bin) · [Стандартная ветка main](https://github.com/aspidovss/esp32-custom-water-cooling/tree/main)
+**[Установка и ограничения Legacy](README-Legacy.md) · [Схема подключения помпы](wiring-pump.svg)** · [USB](firmware/cooler-legacy.bin) · [OTA только для Legacy](firmware/cooler-legacy-ota.bin) · [Стандартная ветка main](https://github.com/aspidovss/esp32-custom-water-cooling/tree/main)
 
 Ниже приведены общая схема подключения и документация стандартной версии. Команды BLE из CWC1.0.md и cwc_probe.py относятся только к Standard.
 

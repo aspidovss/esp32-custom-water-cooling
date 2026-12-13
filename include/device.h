@@ -227,6 +227,10 @@ void uploadChunk() {
         ota.started=true;
         ota.before=snapshot();
         setPump(true);
+        if (pumpMosfet && pumpOn) {
+            pumpDrive.started = millis();
+            writePwm(pumpDrive, 100);
+        }
         setFan(radiator,true);
         setFan(enclosure,true);
         writePwm(radiator,100);

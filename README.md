@@ -17,13 +17,13 @@ The protocol information used in this project was obtained by reverse engineerin
 
 ## What the controller does
 
-- Switches the pump on and off through a relay. The pump runs at its supply voltage.
+- Controls the pump through a relay. Legacy 1.4.0 adds a selectable MOSFET PWM output.
 - Controls the radiator fans as a group. They start at full power for two seconds, then ramp down over 1.5 seconds to a 50–100% PWM setting.
 - Controls the enclosure fan independently at 40–100% PWM. The web interface and encoder work on both branches.
 - Learns and replays 21 infrared remote buttons for lighting.
 - Provides a local web interface, Wi-Fi setup, firmware updates, an OLED display and a rotary encoder.
 
-> **Flow is simulated.** The controller reports normal flow whenever the pump relay is commanded on. It cannot detect a stalled pump, a blockage or a leak. Fan percentages represent PWM duty, not measured RPM. Verify circulation independently before applying a heat load.
+> **Flow is simulated.** The controller reports normal flow whenever the pump is commanded on. It cannot detect a stalled pump, a blockage or a leak. Fan percentages represent PWM duty, not measured RPM. Verify circulation independently before applying a heat load.
 
 ## Bluetooth troubleshooting and Wi-Fi setup · 1.2.0
 
@@ -39,7 +39,13 @@ python .\cwc_wifi.py
 
 For CWC Legacy use python .\cwc_wifi.py --legacy in the last step. Add --client-only to disable the access point after a successful connection. The [OUWCC developer guide](OUWCC-1.2.md) describes Windows rediscovery and the encrypted provisioning protocol.
 
-## Install firmware 1.2.0
+## Pump control in Legacy 1.4.0
+
+Stop the pump on the home page and select Relay or MOSFET PWM. Relay uses GPIO25 and is the default. MOSFET PWM uses GPIO16 at 1 kHz and requires a compatible pump and a module that leaves this pin free. Follow the [pump wiring diagram](wiring-pump.svg). The pump starts at 100%, holds for two seconds and ramps to the saved setting over 1.5 seconds. The web minimum is configurable from 1 to 100%, with 70% as the default. Verify stable circulation before lowering the minimum. The selected mode and duty settings persist after reboot.
+
+Stock Mk1 commands still switch the pump on and off. OUWCC can read the PWM settings with the optional request documented in [README-Legacy.md](README-Legacy.md).
+
+## Install firmware
 
 | Build | First installation | Web update |
 |---|---|---|
@@ -100,7 +106,7 @@ Use `--wifi off` to disable Wi-Fi while keeping BLE available, `--wifi ap` to re
 
 ### How Mk1 commands map to the hardware
 
-A fan setting of zero opens the radiator relay. Settings of 1%, 50% and 100% map to 50%, 75% and 100% PWM. All four pump voltage presets turn the pump on at full supply voltage. The enclosure fan stays under web or encoder control.
+A fan setting of zero opens the radiator relay. Settings of 1%, 50% and 100% map to 50%, 75% and 100% PWM. All four pump voltage presets turn the pump on using the mode and PWM target in the web interface. The enclosure fan stays under web or encoder control.
 
 Teach the remote’s Off button in slot 3 and the colors in slots 10–21, left to right. The controller selects the closest learned color for RGB commands. Lighting effects use a static color. Disconnecting BLE preserves the current cooling settings.
 

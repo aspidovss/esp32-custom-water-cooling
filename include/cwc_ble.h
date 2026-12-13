@@ -85,6 +85,12 @@ void notifyCwc(uint8_t *bytes, size_t size) {
     tx->notify();
 }
 #if CWC_LEGACY
+void sendLegacyPump() {
+    const uint8_t flags = (pumpMosfet ? 1 : 0) | (pumpOn ? 2 : 0) | (pumpDrive.ready ? 4 : 0);
+    uint8_t packet[] = {0xfe, 0x4b, flags, pumpDrive.minimum, 100, pumpDrive.target,
+                        pumpMosfet ? pumpDrive.applied : uint8_t(pumpOn ? 100 : 0), 0xef};
+    notifyCwc(packet, sizeof(packet));
+}
 #include "legacy_mk1.h"
 #else
 void reply(uint8_t cmd, uint8_t en, uint8_t a=0, uint8_t b=0, uint8_t c=0, uint8_t d=0) {
@@ -235,6 +241,10 @@ void updateBluetooth() {
         lastRx=millis();
         lastOpcode=packet.data[0]==0xfe && packet.size>1 ? packet.data[1] : packet.data[0];
         if (packet.data[0]>=0xb0 && packet.data[0]<=0xb2) provision(packet);
+#if CWC_LEGACY
+        else if (packet.size==8 && !memcmp(packet.data, "\xfe\x4b\0\0\0\0\0\xef", 8))
+            sendLegacyPump();
+#endif
         else processPacket(packet);
     }
 #if CWC_LEGACY
