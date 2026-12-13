@@ -1,4 +1,4 @@
-# ESP32 Custom Water Cooling · Standard 1.2.0
+# ESP32 Custom Water Cooling · Standard 1.3.0
 
 [Русская версия](README.ru.md) · [Wiring diagram](wiring.svg) · [Relay connections](wiring-relay.svg) · [Enclosure models](STL/)
 
@@ -25,6 +25,18 @@ The protocol information used in this project was obtained by reverse engineerin
 
 > **Flow is simulated.** The controller reports normal flow whenever the pump relay is commanded on. It cannot detect a stalled pump, a blockage or a leak. Fan percentages represent PWM duty, not measured RPM. Verify circulation independently before applying a heat load.
 
+## Web interface · 1.3.0
+
+Both pages have an EN / RU selector and a link to this repository. A cookie remembers the language for the current browser and device address. Changing the language reloads the page. A different IP address can have a different language preference.
+
+Open **Settings & updates → Web access → Change username or password**. The first login is `admin` with the original Access key. Enter the current web password and choose a username (1–32 ASCII letters, digits, dots, underscores or hyphens). To keep your password, leave both new password fields blank. Otherwise enter the same new password twice (8–64 printable ASCII characters). After saving, sign in again. If the browser keeps sending the old credentials, open a private window.
+
+The new login covers the entire HTTP interface, including OTA. The username and a salted password verifier persist across restarts. The BLE key, router password and access point key remain unchanged. The controller uses HTTP Basic authentication over unencrypted HTTP. Use a trusted network and a unique password. Firmware earlier than 1.3.0 ignores the new web credentials.
+
+To recover access over USB, open the 115200 baud serial monitor and send `RESET WEB` followed by Enter. This restores `admin` and the original Access key without clearing Wi-Fi, BLE or IR settings. Opening the monitor can reset some boards, so remove the heat load first.
+
+The Standard web templates live in [web/](web/). PlatformIO renders both languages into flash at build time using the `[[English||Russian]]` pairs. No external servers are needed to display the pages.
+
 ## Bluetooth troubleshooting and Wi-Fi setup · 1.2.0
 
 Open **/settings → Bluetooth** to check advertising, connection, packet counts, dropped messages and authentication errors. Disconnect restarts discovery and clears counters. Reset also removes the optional BLE key and restores the original Access key for BLE. Neither operation restarts cooling or erases Wi-Fi or IR settings. Set a separate 16-character hexadecimal BLE key only on a trusted network. Web login and access point credentials remain unchanged. Legacy Mk1 cooling remains open.
@@ -39,7 +51,7 @@ python .\cwc_wifi.py
 
 Add --client-only to disable the access point after a successful connection. The [OUWCC developer guide](OUWCC-1.2.md) describes Windows rediscovery and the encrypted provisioning protocol.
 
-## Install Standard 1.2.0
+## Install Standard 1.3.0
 
 | Build | First installation | Web update |
 |---|---|---|
@@ -60,7 +72,7 @@ Set-Location esp32-custom-water-cooling
 $pio = "$env:USERPROFILE\.platformio\penv\Scripts\pio.exe"
 ```
 
-**Upgrading from CWC 1.0 with a single application partition?** Migrate to Standard 1.2.0 over USB first. The migration script backs up the old flash and moves the access key and IR records to the new storage location. Use the PlatformIO Python environment from the project root and replace `COM3` with your port. Skip this step on a blank board or a board already using the dual-slot layout.
+**Upgrading from CWC 1.0 with a single application partition?** Migrate to Standard 1.3.0 over USB first. The migration script backs up the old flash and moves the access key and IR records to the new storage location. Use the PlatformIO Python environment from the project root and replace `COM3` with your port. Skip this step on a blank board or a board already using the dual-slot layout.
 
 ```powershell
 & "$env:USERPROFILE\.platformio\penv\Scripts\python.exe" .\migrate_usb.py COM3 hardware
@@ -80,7 +92,7 @@ If you prefer the prebuilt USB image, flash it at offset `0x0` with an ESP32 fla
 ### Connect
 
 1. Keep the system free of heat load during setup. An ordinary reset turns the outputs off. Open the serial monitor at 115200 baud and press EN to see the access key. Keep it private.
-2. Connect to `Cooler-XXXXXX` using that key. Open [the local web interface](http://192.168.4.1/) and sign in as `admin` with the same key. The web interface is in Russian.
+2. Connect to `Cooler-XXXXXX` using that key. Open [the local web interface](http://192.168.4.1/) and sign in as `admin` with the same key. English is the default. Choose RU for Russian.
 3. Open [settings](http://192.168.4.1/settings) to select a 2.4 GHz network. The ESP32 keeps the previous profile if the new connection fails within 25 seconds. Hold the encoder button for 10 seconds to restore the access point on hardware builds.
 4. Choose the matching Bluetooth profile.
    - **Standard** — Select **CWC1.0** in a version of Open Uniwill Control Center that supports the native CWC profile. Enter the configured BLE key or the 16-character access key from the serial monitor.

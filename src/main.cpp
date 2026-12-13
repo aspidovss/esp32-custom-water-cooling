@@ -26,10 +26,16 @@
 #if CWC_LEGACY
 #define CWC_VERSION "1.1.0-legacy"
 #else
-#define CWC_VERSION "1.2.0"
+#define CWC_VERSION "1.3.0"
+#include <mbedtls/base64.h>
+#include <mbedtls/pkcs5.h>
 #endif
 extern "C" bool verifyRollbackLater() { return true; }
+#if CWC_LEGACY
 #include "web_ui.h"
+#else
+#include <cwc_pages.h>
+#endif
 
 namespace {
 #ifndef COOLER_EMULATION
@@ -509,9 +515,15 @@ String statusJson() {
     return json;
 }
 
+#if CWC_LEGACY
+bool webLogin() { return web.authenticate("admin",accessKey); }
+#else
+bool allowed();
+#include "web_access.h"
+#endif
 bool webAuthorized() {
     web.sendHeader("Cache-Control", "no-store");
-    if (web.authenticate("admin", accessKey)) return true;
+    if (webLogin()) return true;
     web.requestAuthentication();
     return false;
 }
@@ -519,9 +531,15 @@ bool webAuthorized() {
 #include "device.h"
 void startWeb() {
     deviceRoutes();
-    const char *headers[] = {"X-Controller-Command"};
-    web.collectHeaders(headers, 1);
+    const char *headers[] = {"X-Controller-Command","Cookie"};
+    web.collectHeaders(headers, 2);
+#if !CWC_LEGACY
+    web.on("/api/login",HTTP_POST,updateWebLogin);
+#endif
     web.on("/", HTTP_GET, [] {
+#if !CWC_LEGACY
+        const char *webUi=russianWeb()?webUiRU:webUiEN;
+#endif
         if (webAuthorized()) web.send_P(200, "text/html; charset=utf-8", webUi);
     });
     web.on("/api/status", HTTP_GET, [] {
@@ -582,7 +600,12 @@ void setup() {
         if (storageReady) storage.putString("access", accessKey);
     }
 
+#if !CWC_LEGACY
+    loadWebIdentity();
+    Serial.printf("CWC " CWC_VERSION " Web user: %s\nAccess key: %s\n", identity.user, accessKey);
+#else
     Serial.printf("CWC " CWC_VERSION " Web user: admin\nAccess key: %s\n", accessKey);
+#endif
     startWeb();
 #if !CWC_LEGACY
     bleRoutes();
@@ -604,6 +627,9 @@ void loop() {
     updateFan(enclosure, now);
     updatePanel(now);
     updateIr();
+#if !CWC_LEGACY
+    serialWebRecovery();
+#endif
     tickDevice();
     if (webRunning) web.handleClient();
     cleanupUpload();

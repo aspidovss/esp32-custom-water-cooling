@@ -175,7 +175,7 @@ void sendNetwork() {
 void processPacket(Packet &packet) {
     auto p = packet.data;
     if (packet.size == 2 && !memcmp(p, "sw", 2)) {
-        uint8_t version[] = "MCU F/W Version: 1.2";
+        uint8_t version[] = "MCU F/W Version: 1.3";
         notifyCwc(version, sizeof(version)-1);
         return;
     }
@@ -234,7 +234,7 @@ void processPacket(Packet &packet) {
             sendNetwork();
             return;
         case 0x47: sendNetwork(); return;
-        case 0x48: reply(cmd, 1, 1, 2, 0, 63); return;
+        case 0x48: reply(cmd, 1, 1, 3, 0, 63); return;
         case 0x49: {
             const size_t n=strlen(network.ssid);
             for (size_t i=0;i==0 || i<n;i+=16) {
