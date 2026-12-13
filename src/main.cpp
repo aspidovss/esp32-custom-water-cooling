@@ -24,7 +24,7 @@
 #define CWC_LEGACY 0
 #endif
 #if CWC_LEGACY
-#define CWC_VERSION "1.1.0-legacy"
+#define CWC_VERSION "1.4.0-legacy"
 #else
 #define CWC_VERSION "1.4.0"
 #include <mbedtls/base64.h>
@@ -76,7 +76,6 @@ struct Fan {
 Fan radiator(config::fanPwm, 0, config::fanPwmInverted, config::radiatorMinimum, config::radiatorDefault);
 Fan enclosure(config::casePwm, 1, config::casePwmInverted, config::caseMinimum, config::caseDefault);
 
-#if !CWC_LEGACY
 Fan pumpDrive(config::pumpPwm, 4, config::pumpPwmInverted, config::pumpMinimum, 100);
 bool pumpMosfet = false;
 bool savePumpPwm(uint8_t minimum, uint8_t target) {
@@ -86,7 +85,6 @@ bool savePumpPwm(uint8_t minimum, uint8_t target) {
     pumpDrive.target = target;
     return true;
 }
-#endif
 
 bool occupied[config::irSlots] = {};
 uint8_t learningSlot = 0;
@@ -170,7 +168,6 @@ void updateFan(Fan &fan, uint32_t now) {
 }
 
 bool setPump(bool on) {
-#if !CWC_LEGACY
     if (pumpMosfet) {
         setRelay(config::pumpRelay, config::pumpRelayActiveLow, false);
         if (on && !pumpDrive.ready) return false;
@@ -179,9 +176,6 @@ bool setPump(bool on) {
         setFan(pumpDrive, false);
         setRelay(config::pumpRelay, config::pumpRelayActiveLow, on);
     }
-#else
-    setRelay(config::pumpRelay, config::pumpRelayActiveLow, on);
-#endif
     pumpOn = on;
     return true;
 }
@@ -474,7 +468,6 @@ const char *execute(const String &command) {
     }
 
     uint8_t value;
-#if !CWC_LEGACY
     if (command == "pump mode relay" || command == "pump mode mosfet") {
         const bool next = command.endsWith("mosfet");
         if (next == pumpMosfet) return nullptr;
@@ -497,7 +490,6 @@ const char *execute(const String &command) {
         if (pumpDrive.target == value) return nullptr;
         return savePumpPwm(pumpDrive.minimum, value) ? nullptr : "storage";
     }
-#endif
     if ((command.startsWith("pwm ") && parseNumber(command.substring(4), 100, value)) ||
         (command.startsWith("casepwm ") && parseNumber(command.substring(8), 100, value))) {
         Fan &fan = command.startsWith("pwm ") ? radiator : enclosure;
@@ -531,13 +523,11 @@ String statusJson() {
     json += String(",\"bleConnected\":") + ((connection.load() & 1) ? "true" : "false");
     json += ",\"pump\":";
     json += pumpOn ? "true" : "false";
-#if !CWC_LEGACY
     json += pumpMosfet ? ",\"pumpMode\":\"mosfet\"" : ",\"pumpMode\":\"relay\"";
     json += ",\"pumpPwm\":" + String(pumpDrive.target);
     json += ",\"pumpApplied\":" + String(pumpDrive.applied);
     json += ",\"pumpMinimum\":" + String(pumpDrive.minimum);
     json += pumpDrive.ready ? ",\"pumpPwmReady\":true" : ",\"pumpPwmReady\":false";
-#endif
     json += ",\"fans\":";
     json += radiator.on ? "true" : "false";
     json += ",\"pwm\":";
@@ -624,15 +614,12 @@ void setup() {
     }
     initFan(radiator);
     initFan(enclosure);
-#if !CWC_LEGACY
     initFan(pumpDrive);
-#endif
     if (!emulation) initPanel();
 
     Serial.begin(115200);
     Serial.printf("\nCooler mode: %s\n", emulation ? "emulation" : "hardware");
     storageReady = storage.begin("cooler", false);
-#if !CWC_LEGACY
     if (storageReady) {
         pumpMosfet = storage.getBool("pumpMosfet", false);
         const uint16_t settings = storage.getUShort("pumpPwmCfg", (uint16_t(config::pumpMinimum) << 8) | 100);
@@ -643,7 +630,6 @@ void setup() {
             pumpDrive.target = target;
         }
     }
-#endif
     if (storageReady) {
         const uint32_t simulationMask = emulation ? simulationSlots() : 0;
         for (uint8_t i = 0; i < config::irSlots; ++i) {
@@ -676,9 +662,7 @@ void setup() {
     Serial.printf("CWC " CWC_VERSION " Web user: admin\nAccess key: %s\n", accessKey);
 #endif
     startWeb();
-#if !CWC_LEGACY
     bleRoutes();
-#endif
     initDevice();
     if (config::enableBluetooth) {
         startBluetooth();
@@ -694,9 +678,7 @@ void loop() {
     const uint32_t now = millis();
     updateFan(radiator, now);
     updateFan(enclosure, now);
-#if !CWC_LEGACY
     updateFan(pumpDrive, now);
-#endif
     updatePanel(now);
     updateIr();
 #if !CWC_LEGACY

@@ -58,3 +58,5 @@ After authorization, check bit 6 (0x40) of the capabilities reported by command 
 | Notification | FE 4B flags min max target applied EF |
 
 Flags encode MOSFET mode in bit 0, pump on in bit 1 and PWM output ready in bit 2. The four values are whole percent. In MOSFET mode, enable the pump PWM display and use the minimum and maximum from this notification. In relay mode, retain just the on/off control. The applied field is 0 or 100 in relay mode and tracks firmware PWM output in MOSFET mode. During start-up, it can exceed the target. For example, FE 4B 07 46 64 50 64 EF describes an active MOSFET pump at 100%, with limits 70–100% and target 80%. The lower limit and target are configured in the web interface. Firmware 1.4.0 does not define a BLE write command to change them.
+
+For the read-only pump PWM status extension in CWC Legacy 1.4.0, see the [Legacy pump setup guide](README-Legacy.md#данные-для-ouwcc). The stock Mk1 connection continues to use its original commands.

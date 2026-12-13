@@ -2,7 +2,7 @@
 
 [Русская версия](README.ru.md) · [Wiring diagram](wiring.svg) · [Relay connections](wiring-relay.svg) · [Enclosure models](STL/)
 
-This project aims to let you control any custom liquid cooling system from Control Center using an ESP32. The ESP32 receives commands over Bluetooth Low Energy (BLE) and drives the pump, radiator fans and enclosure fan. The reference build uses a 12 V pump and fans that support PWM on their power lines. Check your hardware before connecting a different cooling system.
+This project aims to let you control any custom liquid cooling system from [Control Center](https://github.com/aspidovss/open-uniwill-cc) using an ESP32. The ESP32 receives commands over Bluetooth Low Energy (BLE) and drives the pump, radiator fans and enclosure fan. The reference build uses a 12 V pump and fans that support PWM on their power lines. Check your hardware before connecting a different cooling system.
 
 **For the original Control Center, use the [Legacy branch](https://github.com/aspidovss/esp32-custom-water-cooling/tree/Legacy).** It emulates the XMG OASIS Mk1 profile. Compatibility with the original Windows application has not yet been confirmed on physical hardware.
 
@@ -15,6 +15,10 @@ This project aims to let you control any custom liquid cooling system from Contr
 
 The protocol information used in this project was obtained by reverse engineering the original liquid cooling controller firmware. This is an independent project. Parts of this repository, including portions of the source code, were generated with AI. **All documentation was generated with AI.**
 
+## Legacy 1.4.0
+
+For the Mk1 profile, see the [Legacy installation guide](README-Legacy.md) and [pump wiring diagram](wiring-pump.svg). The Legacy firmware adds relay or MOSFET PWM selection and a configurable pump minimum. Use the [Legacy USB image](firmware/cooler-legacy.bin) for initial installation and the [Legacy OTA image](firmware/cooler-legacy-ota.bin) for updates within Legacy.
+
 ## What the controller does
 
 - Switches the pump on and off through a relay. The pump runs at its supply voltage.
@@ -23,7 +27,7 @@ The protocol information used in this project was obtained by reverse engineerin
 - Learns and replays 21 infrared remote buttons for lighting.
 - Provides a local web interface, Wi-Fi setup, firmware updates, an OLED display and a rotary encoder.
 
-> **Flow is simulated.** The controller reports normal flow whenever the pump relay is commanded on. It cannot detect a stalled pump, a blockage or a leak. Fan percentages represent PWM duty, not measured RPM. Verify circulation independently before applying a heat load.
+> **Flow is simulated.** The controller reports normal flow whenever the pump is commanded on. It cannot detect a stalled pump, a blockage or a leak. Fan percentages represent PWM duty, not measured RPM. Verify circulation independently before applying a heat load.
 
 ## Pump control · 1.4.0
 

@@ -9,77 +9,16 @@ BLECharacteristic *tx;
 uint32_t session;
 #if CWC_LEGACY
 constexpr char bluetoothName[] = "CoolingSystem LCT21001";
-struct LinkCallbacks : BLEServerCallbacks {
-    void onConnect(BLEServer *) override { ++connection; }
-    void onDisconnect(BLEServer *) override { ++connection; }
-};
-struct InputCallbacks : BLECharacteristicCallbacks {
-    void onWrite(BLECharacteristic *c) override {
-        size_t n = c->getLength();
-        if (uploadLocked || !n || n > 20) return;
-        Packet packet{connection.load(), uint8_t(n), {}};
-        memcpy(packet.data, c->getData(), n);
-        xQueueSend(inbox, &packet, 0);
-    }
-};
-
-void startBluetooth() {
-    inbox = xQueueCreate(12, sizeof(Packet));
-    if (!inbox) return;
-    BLEDevice::init(bluetoothName);
-    auto server = BLEDevice::createServer();
-    server->setCallbacks(new LinkCallbacks());
-    auto service = server->createService("6e400001-b5a3-f393-e0a9-e50e24dcca9e");
-    auto rx = service->createCharacteristic("6e400002-b5a3-f393-e0a9-e50e24dcca9e",
-        BLECharacteristic::PROPERTY_WRITE | BLECharacteristic::PROPERTY_WRITE_NR);
-    rx->setCallbacks(new InputCallbacks());
-    tx = service->createCharacteristic("6e400003-b5a3-f393-e0a9-e50e24dcca9e",
-        BLECharacteristic::PROPERTY_NOTIFY);
-    tx->addDescriptor(new BLE2902());
-    service->start();
-    auto adv = BLEDevice::getAdvertising();
-    adv->addServiceUUID(service->getUUID());
-    adv->setScanResponse(true);
-    adv->start();
-    Serial.printf("BLE: %s\n", bluetoothName);
-}
-
-void notifyCwc(uint8_t *bytes, size_t size) {
-    if (session != connection.load()) return;
-    tx->setValue(bytes, size);
-    tx->notify();
-}
-#include "legacy_mk1.h"
-void updateBluetooth() {
-    if (!inbox) return;
-    static uint32_t changedAt;
-    static bool restart;
-    uint32_t current = connection.load();
-    if (current != session) {
-        session = current;
-        pendingColor=0;
-        restart = !(session & 1);
-        changedAt = millis();
-    }
-    if (restart && millis()-changedAt >= 250) {
-        BLEDevice::startAdvertising();
-        restart = false;
-    }
-    Packet packet;
-    if (xQueueReceive(inbox, &packet, 0) && packet.session == session &&
-        (session & 1) && connection.load() == session) processPacket(packet);
-    if (pendingColor && !learningSlot && !irTx.active) {
-        startIr(pendingColor, config::irDefaultFrames, 0, config::irDefaultGapMs);
-        pendingColor=0;
-    }
-}
-
 #else
 constexpr char bluetoothName[] = "CWC1.0";
 bool authorized, pendingChallenge;
 uint8_t nonce[16];
+#endif
 
 void notifyCwc(uint8_t *bytes, size_t size);
+#if CWC_LEGACY
+uint8_t pendingColor = 0;
+#endif
 #include "ble_settings.h"
 
 struct LinkCallbacks : BLEServerCallbacks {
@@ -122,12 +61,16 @@ void startBluetooth() {
             if (!advertising) ++advFailures;
         } else if (event==ESP_GAP_BLE_ADV_STOP_COMPLETE_EVT) advertising=false;
     });
-    // The full name must fit without a scan response.
+    // The full name must fit without a scan response. Mk1 needs the UUID in the response.
     BLEAdvertisementData primary, response;
     primary.setFlags(0x06);
     primary.setName(bluetoothName);
+#if CWC_LEGACY
+    response.setCompleteServices(service->getUUID());
+#else
     primary.setCompleteServices(service->getUUID());
     response.setName(bluetoothName);
+#endif
     adv->setScanResponseData(response);
     adv->setAdvertisementData(primary);
     advertiseAt=millis();
@@ -141,6 +84,20 @@ void notifyCwc(uint8_t *bytes, size_t size) {
     tx->setValue(bytes, size);
     tx->notify();
 }
+void fillPumpStatus(uint8_t (&packet)[8]) {
+    const uint8_t flags = (pumpMosfet ? 1 : 0) | (pumpOn ? 2 : 0) | (pumpDrive.ready ? 4 : 0);
+    const uint8_t applied = pumpMosfet ? pumpDrive.applied : (pumpOn ? 100 : 0);
+    const uint8_t state[] = {0xfe, 0x4b, flags, pumpDrive.minimum, 100, pumpDrive.target, applied, 0xef};
+    memcpy(packet, state, sizeof(state));
+}
+#if CWC_LEGACY
+void sendLegacyPump() {
+    uint8_t packet[8];
+    fillPumpStatus(packet);
+    notifyCwc(packet, sizeof(packet));
+}
+#include "legacy_mk1.h"
+#else
 void reply(uint8_t cmd, uint8_t en, uint8_t a=0, uint8_t b=0, uint8_t c=0, uint8_t d=0) {
     uint8_t bytes[] = {0xfe, cmd, en, a, b, c, d, 0xef};
     notifyCwc(bytes, sizeof(bytes));
@@ -148,9 +105,8 @@ void reply(uint8_t cmd, uint8_t en, uint8_t a=0, uint8_t b=0, uint8_t c=0, uint8
 
 void publishPump(bool force) {
     static uint8_t previous[8];
-    const uint8_t flags = (pumpMosfet ? 1 : 0) | (pumpOn ? 2 : 0) | (pumpDrive.ready ? 4 : 0);
-    uint8_t packet[] = {0xfe, 0x4b, flags, pumpDrive.minimum, 100, pumpDrive.target,
-                        pumpMosfet ? pumpDrive.applied : uint8_t(pumpOn ? 100 : 0), 0xef};
+    uint8_t packet[8];
+    fillPumpStatus(packet);
     if (force || memcmp(previous, packet, sizeof(packet))) {
         notifyCwc(packet, sizeof(packet));
         memcpy(previous, packet, sizeof(packet));
@@ -275,6 +231,7 @@ void processPacket(Packet &packet) {
     publish(true);
 }
 
+#endif
 
 void updateBluetooth() {
     if (!inbox) return;
@@ -301,13 +258,23 @@ void updateBluetooth() {
         lastRx=millis();
         lastOpcode=packet.data[0]==0xfe && packet.size>1 ? packet.data[1] : packet.data[0];
         if (packet.data[0]>=0xb0 && packet.data[0]<=0xb2) provision(packet);
+#if CWC_LEGACY
+        else if (packet.size==8 && !memcmp(packet.data, "\xfe\x4b\0\0\0\0\0\xef", 8))
+            sendLegacyPump();
+#endif
         else processPacket(packet);
     }
+#if CWC_LEGACY
+    if (pendingColor && !learningSlot && !irTx.active) {
+        startIr(pendingColor, config::irDefaultFrames, 0, config::irDefaultGapMs);
+        pendingColor=0;
+    }
+#else
     static uint32_t last;
     if (authorized && millis()-last >= 150) {
         last = millis();
         publish(false);
         if (lastNetwork != networkRevision) sendNetwork();
     }
-}
 #endif
+}
