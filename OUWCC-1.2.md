@@ -50,14 +50,54 @@ Reference implementation [cwc_wifi.py](cwc_wifi.py), functions encode_profile an
 
 ## Pump status in Standard 1.4.0
 
-After authorization, check bit 6 (0x40) of the capabilities reported by command 0x48. When set, request pump telemetry once and accept asynchronous notifications of the same type whenever the values change. Existing pump on/off and simulated flow frames keep their formats.
+This section covers pump control in CWC Standard, including the combined relay and MOSFET mode and adjustable pump PWM limits in 1.6.0. OUWCC can turn the pump on and off in all three modes. The ESP32 web interface sets the mode, PWM limits and target. Standard 1.7.0 adds a BLE command to change the live PWM target. Mode and limits remain web settings.
 
-| Frame | Fields |
+### Commands and state
+
+Use the existing authenticated CWC session over NUS. Frame examples below use hex. PWM values are integer percentages.
+
+| Operation | NUS write |
 |---|---|
-| Request | FE 4B 00 00 00 00 00 EF |
-| Notification | FE 4B flags min max target applied EF |
+| Turn the pump on | FE 1C 01 00 00 00 00 EF |
+| Turn the pump off | FE 1C 00 00 00 00 00 EF |
+| Read pump telemetry | FE 4B 00 00 00 00 00 EF |
+| Set pump PWM target to 80% in Standard 1.7.0+ | FE 4D 01 50 00 00 00 EF |
+| Read simulated flow | FE 32 00 00 00 00 00 EF |
 
-Flags encode MOSFET mode in bit 0, pump on in bit 1 and PWM output ready in bit 2. The four values are whole percent. In MOSFET mode, enable the pump PWM display and use the minimum and maximum from this notification. In relay mode, retain just the on/off control. The applied field is 0 or 100 in relay mode and tracks firmware PWM output in MOSFET mode. During start-up, it can exceed the target. For example, FE 4B 07 46 64 50 64 EF describes an active MOSFET pump at 100%, with limits 70–100% and target 80%. The lower limit and target are configured in the web interface. Firmware 1.4.0 does not define a BLE write command to change them.
+Check bit 6 (0x40) of the capabilities reported by command 0x48 before requesting 0x4B. After login, read the current state before sending control commands. Confirm changes with the pump bit in 0x43 or 0x4B. The firmware does not send an echo or a dedicated 0x1C acknowledgment. A successful GATT write only confirms delivery. Re-read state on timeout. A repeated on command is idempotent and does not restart the PWM ramp. FE 7F 1C 03 00 00 00 EF means the requested PWM output is unavailable. The UI should still allow an off command.
+
+### Telemetry and display
+
+The firmware replies to 0x4B and sends unsolicited 0x4B notifications when pump telemetry changes.
+
+~~~text
+FE 4B flags min max target applied EF
+~~~
+
+| Flag | Meaning |
+|---|---|
+| bit 0 (0x01) | A PWM mode is selected |
+| bit 1 (0x02) | The pump is commanded on |
+| bit 2 (0x04) | The PWM output is ready |
+| bit 3 (0x08) | Combined relay and MOSFET mode, introduced in Standard 1.6.0 |
+
+Decode bit 3 first for **Relay + MOSFET**, then bit 0 for **MOSFET PWM**, otherwise display **Relay**. Both PWM modes set bit 0 for client compatibility. In relay mode, display the switch and on/off status. The applied field is 0 or 100 in that mode. In either PWM mode, display the reported Min–Max range, target and applied duty. The 1.6.0 initial limits are 60–100%. User settings supersede these defaults. Percentages describe PWM duty. The firmware does not report RPM or measured voltage.
+
+Example: FE 4B 0F 3C 64 50 64 EF means combined mode, pump on and PWM ready, a 60–100% range, an 80% target and 100% applied duty. An applied value of 0% is valid while the pump is off or while the relay is settling. In combined mode the ESP32 closes the relay, waits 50 ms, then starts PWM. Both PWM modes start at the configured maximum, then ramp to the target. Standard 1.7.0 lets the user set both durations in the ESP32 web UI from 0 to 10,000 ms. Defaults are 2,000 ms at maximum and a 1,500 ms ramp. Read applied duty from 0x4B throughout these stages. The displayed target should stay constant while applied duty changes during startup.
+
+Do not require a separate relay command from OUWCC. In combined mode 0x1C still controls the entire sequence. In Standard 1.6.0 and earlier, the PWM target is read-only over BLE. In Standard 1.7.0 and later, use 0x4D with en=1 and a requested duty of 0–100 in byte 3. It replies with 0x4B, clamps the target to the configured pump limits and leaves the power state unchanged. This live override is kept in RAM. The ESP32 restores the last web-saved target after a reboot. In relay-only mode or when PWM is unavailable, the response is FE 7F 4D 03 00 00 00 EF.
+
+Enable the manual PWM slider only when command 0x48 reports firmware 1.7.0 or later and 0x4B confirms a ready PWM mode. Keep 0x1C as the independent power control. For automatic operation, store a separate pump PWM curve in the OUWCC temperature profile. Interpolate its PWM points, clamp the result to the pump range and use the existing pump timers and idle thresholds for power. Keep the existing on/off graph in relay mode. During a thermal override, turn the pump on and request the configured maximum.
+
+The flow reply FE 32 00 02 EF is simulated while the pump is commanded on. FE 32 00 00 EF is expected when it is off. Neither value can confirm actual circulation. Do not use the reported value as a physical flow interlock.
+
+### Acceptance checks
+
+- Connect with the pump already running and show its reported state without changing the outputs.
+- Toggle the pump in all three modes. Check that the selected mode and target survive reconnecting.
+- In combined mode, accept 0% applied during relay settling, then show the configured maximum and ramp. Confirm that switching off clears the applied duty.
+- Save a range such as 65–85% in the ESP32 web interface and check that OUWCC receives the new values without reconnecting.
+- Test a controller that does not advertise bit 6. Preserve pump on/off through 0x1C and 0x43 in that case.
 
 For the read-only pump PWM status extension in CWC Legacy 1.4.0, see the [Legacy pump setup guide](README-Legacy.md#данные-для-ouwcc). The stock Mk1 connection continues to use its original commands.
 

@@ -85,9 +85,10 @@ void notifyCwc(uint8_t *bytes, size_t size) {
     tx->notify();
 }
 void fillPumpStatus(uint8_t (&packet)[8]) {
-    const uint8_t flags = (pumpMosfet ? 1 : 0) | (pumpOn ? 2 : 0) | (pumpDrive.ready ? 4 : 0);
-    const uint8_t applied = pumpMosfet ? pumpDrive.applied : (pumpOn ? 100 : 0);
-    const uint8_t state[] = {0xfe, 0x4b, flags, pumpDrive.minimum, 100, pumpDrive.target, applied, 0xef};
+    const uint8_t flags = (pumpUsesPwm() ? 1 : 0) | (pumpOn ? 2 : 0) | (pumpDrive.ready ? 4 : 0)
+        | (pumpMode == PumpMode::RelayMosfet ? 8 : 0);
+    const uint8_t applied = pumpUsesPwm() ? pumpDrive.applied : (pumpOn ? 100 : 0);
+    const uint8_t state[] = {0xfe, 0x4b, flags, pumpDrive.minimum, pumpDrive.maximum, pumpDrive.target, applied, 0xef};
     memcpy(packet, state, sizeof(state));
 }
 #if CWC_LEGACY
@@ -155,7 +156,7 @@ void sendNetwork() {
 void processPacket(Packet &packet) {
     auto p = packet.data;
     if (packet.size == 2 && !memcmp(p, "sw", 2)) {
-        uint8_t version[] = "MCU F/W Version: 1.5";
+        uint8_t version[] = "MCU F/W Version: 1.7";
         notifyCwc(version, sizeof(version)-1);
         return;
     }
@@ -214,7 +215,7 @@ void processPacket(Packet &packet) {
             sendNetwork();
             return;
         case 0x47: sendNetwork(); return;
-        case 0x48: reply(cmd, 1, 1, 5, 2, 255); return;
+        case 0x48: reply(cmd, 1, 1, 7, 0, 255); return;
         case 0x49: {
             const size_t n=strlen(network.ssid);
             for (size_t i=0;i==0 || i<n;i+=16) {
@@ -227,6 +228,13 @@ void processPacket(Packet &packet) {
         }
         case 0x4c: reply(cmd, 1, radiator.minimum, radiator.maximum, enclosure.minimum, enclosure.maximum); return;
         case 0x4b: publishPump(true); return;
+        case 0x4d:
+            if (!en || a > 100) return reply(0x7f, cmd, 2);
+            if (!pumpUsesPwm() || !pumpDrive.ready) return reply(0x7f, cmd, 3);
+            // OUWCC curves can update frequently. Only the web UI persists the target.
+            setFanTarget(pumpDrive, a);
+            publishPump(true);
+            return;
         case 0x4a:
             if (!en || a!=0xa5) return reply(0x7f,cmd,2);
             reply(cmd,1);

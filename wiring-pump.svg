@@ -1,12 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="920" height="445" viewBox="0 0 920 445" role="img" aria-labelledby="title description">
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="652" viewBox="0 0 920 652" role="img" aria-labelledby="title description">
 <title id="title">12 V pump wiring options</title>
-<desc id="description">Choose the relay or the MOSFET power path. GPIO25 controls the relay and GPIO16 supplies the PWM signal.</desc>
+<desc id="description">Choose relay, MOSFET PWM or a series connection using both. GPIO25 controls the relay and GPIO16 supplies the PWM signal.</desc>
 <style>
 text{font-family:Segoe UI,Arial,sans-serif;fill:#182b3d;font-size:17px}
 .head{font-size:28px;font-weight:700}.mode{font-size:20px;font-weight:700}
 .card{fill:white;stroke:#c6d4df}.signal{fill:#eaf4ff}.power{fill:#fff0eb}.ground{fill:#eff2f5}
 </style>
-<rect width="920" height="445" rx="14" fill="#f3f7fa"/>
+<rect width="920" height="652" rx="14" fill="#f3f7fa"/>
 <text x="30" y="46" class="head">12 V pump / Помпа 12 В</text>
 <text x="30" y="75">Choose one power path / Выберите один путь питания</text>
 <rect x="30" y="100" width="415" height="274" rx="12" class="card"/>
@@ -28,5 +28,16 @@ text{font-family:Segoe UI,Arial,sans-serif;fill:#182b3d;font-size:17px}
 <text x="62" y="320">ESP32 GND → Relay input GND</text>
 <text x="507" y="320">ESP32 GND → MOSFET input GND</text>
 <text x="507" y="342">Use a 3.3 V-compatible PWM input.</text>
-<text x="30" y="409">Disconnect power before rewiring / Отключите питание перед перекоммутацией</text>
+<rect x="30" y="392" width="860" height="210" rx="12" class="card"/>
+<text x="50" y="427" class="mode">Relay + MOSFET PWM / Реле + MOSFET PWM</text>
+<rect x="48" y="445" width="824" height="37" rx="6" class="signal"/>
+<text x="62" y="469">GPIO25 → Relay IN1</text>
+<text x="400" y="469">GPIO16 → MOSFET PWM / TRIG (3.3 V)</text>
+<rect x="48" y="490" width="824" height="62" rx="6" class="power"/>
+<text x="62" y="514">PSU +12 V → Relay COM [NO contact] → MOSFET DC+</text>
+<text x="62" y="538">PSU − → MOSFET DC−</text>
+<text x="400" y="538">MOSFET OUT+ / OUT− → Pump + / −</text>
+<rect x="48" y="560" width="824" height="34" rx="6" class="ground"/>
+<text x="62" y="583">Common GND / Общая земля: PSU −, ESP32 GND, Relay GND, MOSFET input GND</text>
+<text x="30" y="631">Disconnect power before rewiring / Отключите питание перед перекоммутацией</text>
 </svg>

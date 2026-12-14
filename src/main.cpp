@@ -16,6 +16,7 @@
 #include <Wire.h>
 #include <driver/gpio.h>
 #include <esp_system.h>
+#include <esp_timer.h>
 #include <memory>
 
 #include <esp_ota_ops.h>
@@ -26,7 +27,7 @@
 #if CWC_LEGACY
 #define CWC_VERSION "1.4.0-legacy"
 #else
-#define CWC_VERSION "1.5.2"
+#define CWC_VERSION "1.7.0"
 #include <mbedtls/base64.h>
 #include <mbedtls/pkcs5.h>
 #endif
@@ -77,12 +78,38 @@ struct Fan {
 Fan radiator(config::fanPwm, 0, config::fanPwmInverted, config::radiatorMinimum, config::radiatorDefault);
 Fan enclosure(config::casePwm, 1, config::casePwmInverted, config::caseMinimum, config::caseDefault);
 
-Fan pumpDrive(config::pumpPwm, 4, config::pumpPwmInverted, config::pumpMinimum, 100);
-bool pumpMosfet = false;
-bool savePumpPwm(uint8_t minimum, uint8_t target) {
+Fan pumpDrive(config::pumpPwm, 4, config::pumpPwmInverted,
+              CWC_LEGACY ? config::legacyPumpMinimum : config::pumpMinimum, 100);
+enum class PumpMode : uint8_t { Relay, Mosfet, RelayMosfet };
+PumpMode pumpMode = PumpMode::Relay;
+bool pumpRelaySettling = false;
+uint32_t pumpRelayStarted = 0;
+constexpr uint16_t pumpTimingMaxMs = 10000;
+struct PumpTiming {
+    uint16_t boostMs = config::fanBoostMs;
+    uint16_t rampMs = config::fanRampMs;
+};
+PumpTiming pumpTiming, activePumpTiming;
+
+bool pumpUsesPwm() { return pumpMode != PumpMode::Relay; }
+const char *pumpModeName() {
+    switch (pumpMode) {
+        case PumpMode::Mosfet: return "mosfet";
+        case PumpMode::RelayMosfet: return "relay-mosfet";
+        default: return "relay";
+    }
+}
+bool savePumpPwm(uint8_t minimum, uint8_t maximum, uint8_t target) {
+    if (!storageReady) return false;
+#if CWC_LEGACY
     const uint16_t settings = (uint16_t(minimum) << 8) | target;
-    if (!storageReady || storage.putUShort("pumpPwmCfg", settings) != sizeof(settings)) return false;
+    if (storage.putUShort("pumpPwmCfg", settings) != sizeof(settings)) return false;
+#else
+    const uint32_t settings = (uint32_t(minimum) << 16) | (uint32_t(maximum) << 8) | target;
+    if (storage.putUInt("pumpRangeCfg", settings) != sizeof(settings)) return false;
+#endif
     pumpDrive.minimum = minimum;
+    pumpDrive.maximum = maximum;
     pumpDrive.target = target;
     return true;
 }
@@ -140,10 +167,10 @@ void initFan(Fan &fan) {
     }
 }
 
-void setFan(Fan &fan, bool on) {
+void setFan(Fan &fan, bool on, bool boost = true) {
     if (fan.on == on) return;
     if (on) {
-        writePwm(fan, fan.target ? fan.maximum : 0);
+        writePwm(fan, fan.target && boost ? fan.maximum : fan.target);
         if (&fan == &radiator) setRelay(config::fanRelay, config::fanRelayActiveLow, true);
         fan.started = millis();
     } else {
@@ -159,14 +186,15 @@ void setFanTarget(Fan &fan, uint8_t target) {
     fan.target = next;
 }
 
-void updateFan(Fan &fan, uint32_t now) {
+void updateFan(Fan &fan, uint32_t now, uint32_t boostMs = config::fanBoostMs,
+               uint32_t rampMs = config::fanRampMs) {
     if (!fan.on) return;
     if (!fan.target) {
         writePwm(fan, 0);
         return;
     }
     const uint32_t elapsed = now - fan.started;
-    const uint32_t hold = config::fanBoostMs + (&fan == &radiator ? config::relaySettleMs : 0);
+    const uint32_t hold = boostMs + (&fan == &radiator ? config::relaySettleMs : 0);
     if (elapsed < hold) {
         writePwm(fan, fan.maximum);
         return;
@@ -174,26 +202,49 @@ void updateFan(Fan &fan, uint32_t now) {
 
     const uint32_t rampElapsed = elapsed - hold;
     const uint8_t target = fan.target;
-    if (rampElapsed >= config::fanRampMs) {
+    if (!rampMs || rampElapsed >= rampMs) {
         writePwm(fan, target);
         return;
     }
-    writePwm(fan, fan.maximum - ((fan.maximum - target) * rampElapsed) / config::fanRampMs);
+    writePwm(fan, fan.maximum - ((fan.maximum - target) * rampElapsed) / rampMs);
+}
+
+void startPumpDrive() {
+    setFan(pumpDrive, true, activePumpTiming.boostMs || activePumpTiming.rampMs);
 }
 
 bool setPump(bool on) {
-    if (pumpMosfet) {
-        setRelay(config::pumpRelay, config::pumpRelayActiveLow, false);
-        if (on && !pumpDrive.ready) return false;
-        setFan(pumpDrive, on);
-    } else {
+    if (on == pumpOn) return true;
+    if (on && pumpUsesPwm() && !pumpDrive.ready) return false;
+    if (on) activePumpTiming = pumpTiming;
+    if (!on) {
+        pumpRelaySettling = false;
         setFan(pumpDrive, false);
-        setRelay(config::pumpRelay, config::pumpRelayActiveLow, on);
+        setRelay(config::pumpRelay, config::pumpRelayActiveLow, false);
+    } else if (pumpMode == PumpMode::RelayMosfet) {
+        setRelay(config::pumpRelay, config::pumpRelayActiveLow, true);
+        pumpRelayStarted = millis();
+        pumpRelaySettling = true;
+    } else if (pumpMode == PumpMode::Mosfet) {
+        startPumpDrive();
+    } else {
+        setRelay(config::pumpRelay, config::pumpRelayActiveLow, true);
     }
     pumpOn = on;
     return true;
 }
 
+void updatePump(uint32_t now) {
+    if (pumpRelaySettling) {
+        if (now - pumpRelayStarted < config::relaySettleMs) return;
+        pumpRelaySettling = false;
+        startPumpDrive();
+        return;
+    }
+    updateFan(pumpDrive, now, activePumpTiming.boostMs, activePumpTiming.rampMs);
+}
+
+#if CWC_LEGACY
 bool oledReady = false;
 uint8_t panelSelection = 0;
 uint8_t encoderState = 0;
@@ -293,6 +344,10 @@ void updatePanel(uint32_t now) {
         (WiFi.getMode() & WIFI_AP ? WiFi.softAPIP().toString() : String("WiFi OFF / offline"));
     drawPanelLine(5, ip.c_str());
 }
+
+#else
+#include "oled_panel.h"
+#endif
 
 void slotKey(uint8_t slot, char (&key)[8]) {
     snprintf(key, sizeof(key), "ir%u", static_cast<unsigned>(slot));
@@ -446,6 +501,14 @@ const char *parseIrSend(const String &args) {
 
 // Both interfaces use the same commands and update the same outputs.
 const char *execute(const String &command) {
+#if !CWC_LEGACY
+    if (command.startsWith("oledrotate ")) {
+        const String value = command.substring(11);
+        uint8_t layout;
+        if (value.length() != 1 || !parseNumber(value, 2, layout)) return "oledOrientation";
+        return setPanelRotation(layout) ? nullptr : "storage";
+    }
+#endif
     if (command == "status") return nullptr;
     if (command == "irstop") {
         if (learningSlot && !emulation) receiver.disableIRIn();
@@ -482,27 +545,75 @@ const char *execute(const String &command) {
     }
 
     uint8_t value;
-    if (command == "pump mode relay" || command == "pump mode mosfet") {
-        const bool next = command.endsWith("mosfet");
-        if (next == pumpMosfet) return nullptr;
+    if (command.startsWith("pump mode ")) {
+        const String mode = command.substring(10);
+        PumpMode next;
+        if (mode == "relay") next = PumpMode::Relay;
+        else if (mode == "mosfet") next = PumpMode::Mosfet;
+#if !CWC_LEGACY
+        else if (mode == "relay-mosfet") next = PumpMode::RelayMosfet;
+#endif
+        else return "command";
+        if (next == pumpMode) return nullptr;
         if (pumpOn) return "pumpRunning";
-        if (next && !pumpDrive.ready) return "pwm";
-        if (!storageReady || storage.putBool("pumpMosfet", next) != 1) return "storage";
-        setPump(false);
-        pumpMosfet = next;
+        if (next != PumpMode::Relay && !pumpDrive.ready) return "pwm";
+#if CWC_LEGACY
+        if (!storageReady || storage.putBool("pumpMosfet", next != PumpMode::Relay) != 1) return "storage";
+#else
+        if (!storageReady || storage.putUChar("pumpMode", uint8_t(next)) != 1) return "storage";
+#endif
+        pumpMode = next;
         return nullptr;
     }
+#if !CWC_LEGACY
+    if (command.startsWith("pumptime ")) {
+        if (!pumpUsesPwm() || !pumpDrive.ready) return "pwm";
+        const int separator = command.indexOf(' ', 9);
+        if (separator < 0) return "pumpTime";
+        auto readMs = [](const String &value, uint16_t &out) {
+            if (value.isEmpty() || value.length() > 5) return false;
+            uint32_t ms = 0;
+            for (size_t i = 0; i < value.length(); ++i) {
+                const char ch = value[i];
+                if (ch < '0' || ch > '9') return false;
+                ms = ms * 10 + (ch - '0');
+            }
+            if (ms > pumpTimingMaxMs) return false;
+            out = ms;
+            return true;
+        };
+        PumpTiming next;
+        if (!readMs(command.substring(9, separator), next.boostMs) ||
+            !readMs(command.substring(separator + 1), next.rampMs)) return "pumpTime";
+        if (next.boostMs == pumpTiming.boostMs && next.rampMs == pumpTiming.rampMs) return nullptr;
+        const uint32_t timing = (uint32_t(next.boostMs) << 16) | next.rampMs;
+        if (!storageReady || storage.putUInt("pumpTiming", timing) != sizeof(timing)) return "storage";
+        pumpTiming = next;
+        return nullptr;
+    }
+    if (command.startsWith("pumprange ")) {
+        if (!pumpUsesPwm() || !pumpDrive.ready) return "pwm";
+        const int separator = command.indexOf(' ', 10);
+        uint8_t minimum, maximum;
+        if (separator < 0 || !parseNumber(command.substring(10, separator), 100, minimum) ||
+            !parseNumber(command.substring(separator + 1), 100, maximum) ||
+            minimum < 1 || minimum > maximum) return "pumpRange";
+        if (minimum == pumpDrive.minimum && maximum == pumpDrive.maximum) return nullptr;
+        return savePumpPwm(minimum, maximum, constrain(pumpDrive.target, minimum, maximum))
+            ? nullptr : "storage";
+    }
+#endif
     if (command.startsWith("pumpmin ") && parseNumber(command.substring(8), 100, value)) {
-        if (!pumpMosfet || !pumpDrive.ready) return "pwm";
-        if (!value) return "pumpRange";
+        if (!pumpUsesPwm() || !pumpDrive.ready) return "pwm";
+        if (!value || value > pumpDrive.maximum) return "pumpRange";
         if (pumpDrive.minimum == value) return nullptr;
-        return savePumpPwm(value, max(value, pumpDrive.target)) ? nullptr : "storage";
+        return savePumpPwm(value, pumpDrive.maximum, max(value, pumpDrive.target)) ? nullptr : "storage";
     }
     if (command.startsWith("pumppwm ") && parseNumber(command.substring(8), 100, value)) {
-        if (!pumpMosfet || !pumpDrive.ready) return "pwm";
-        if (value < pumpDrive.minimum) return "pumpRange";
+        if (!pumpUsesPwm() || !pumpDrive.ready) return "pwm";
+        if (value < pumpDrive.minimum || value > pumpDrive.maximum) return "pumpRange";
         if (pumpDrive.target == value) return nullptr;
-        return savePumpPwm(pumpDrive.minimum, value) ? nullptr : "storage";
+        return savePumpPwm(pumpDrive.minimum, pumpDrive.maximum, value) ? nullptr : "storage";
     }
 #if !CWC_LEGACY
     const bool radiatorLimit = command.startsWith("fanrange ");
@@ -557,10 +668,16 @@ String statusJson() {
     json += String(",\"bleConnected\":") + ((connection.load() & 1) ? "true" : "false");
     json += ",\"pump\":";
     json += pumpOn ? "true" : "false";
-    json += pumpMosfet ? ",\"pumpMode\":\"mosfet\"" : ",\"pumpMode\":\"relay\"";
+    json += String(",\"pumpMode\":\"") + pumpModeName() + "\"";
+#if !CWC_LEGACY
+    json += ",\"oledRotation\":" + String(oledFrame.rotation);
+#endif
     json += ",\"pumpPwm\":" + String(pumpDrive.target);
     json += ",\"pumpApplied\":" + String(pumpDrive.applied);
     json += ",\"pumpMinimum\":" + String(pumpDrive.minimum);
+    json += ",\"pumpMaximum\":" + String(pumpDrive.maximum);
+    json += ",\"pumpBoostMs\":" + String(pumpTiming.boostMs);
+    json += ",\"pumpRampMs\":" + String(pumpTiming.rampMs);
     json += pumpDrive.ready ? ",\"pumpPwmReady\":true" : ",\"pumpPwmReady\":false";
     json += ",\"fans\":";
     json += radiator.on ? "true" : "false";
@@ -657,6 +774,9 @@ void setup() {
     Serial.printf("\nCooler mode: %s\n", emulation ? "emulation" : "hardware");
     storageReady = storage.begin("cooler", false);
 #if !CWC_LEGACY
+    loadPanelSettings();
+#endif
+#if !CWC_LEGACY
     if (storageReady) {
         for (Fan *fan : {&radiator, &enclosure}) {
             const uint16_t fallback = (uint16_t(fan->minimum) << 8) | fan->maximum;
@@ -671,14 +791,37 @@ void setup() {
     }
 #endif
     if (storageReady) {
-        pumpMosfet = storage.getBool("pumpMosfet", false);
-        const uint16_t settings = storage.getUShort("pumpPwmCfg", (uint16_t(config::pumpMinimum) << 8) | 100);
+        const PumpMode oldMode = storage.getBool("pumpMosfet", false) ? PumpMode::Mosfet : PumpMode::Relay;
+        pumpMode = oldMode;
+#if !CWC_LEGACY
+        const uint8_t mode = storage.getUChar("pumpMode", uint8_t(oldMode));
+        if (mode <= uint8_t(PumpMode::RelayMosfet)) pumpMode = PumpMode(mode);
+#endif
+        const uint16_t settings = storage.getUShort("pumpPwmCfg", (uint16_t(pumpDrive.minimum) << 8) | pumpDrive.target);
         const uint8_t minimum = settings >> 8;
         const uint8_t target = settings & 0xFF;
         if (minimum >= 1 && minimum <= target && target <= 100) {
             pumpDrive.minimum = minimum;
             pumpDrive.target = target;
         }
+#if !CWC_LEGACY
+        const uint32_t fallbackTiming = (uint32_t(pumpTiming.boostMs) << 16) | pumpTiming.rampMs;
+        const uint32_t timing = storage.getUInt("pumpTiming", fallbackTiming);
+        const uint16_t boostMs = timing >> 16, rampMs = timing & 0xFFFF;
+        if (boostMs <= pumpTimingMaxMs && rampMs <= pumpTimingMaxMs) {
+            pumpTiming.boostMs = boostMs;
+            pumpTiming.rampMs = rampMs;
+        }
+        const uint32_t range = storage.getUInt("pumpRangeCfg", 0);
+        const uint8_t savedMin = (range >> 16) & 0xFF;
+        const uint8_t savedMax = (range >> 8) & 0xFF;
+        const uint8_t savedTarget = range & 0xFF;
+        if (savedMin >= 1 && savedMin <= savedTarget && savedTarget <= savedMax && savedMax <= 100) {
+            pumpDrive.minimum = savedMin;
+            pumpDrive.maximum = savedMax;
+            pumpDrive.target = savedTarget;
+        }
+#endif
     }
     if (storageReady) {
         const uint32_t simulationMask = emulation ? simulationSlots() : 0;
@@ -728,7 +871,7 @@ void loop() {
     const uint32_t now = millis();
     updateFan(radiator, now);
     updateFan(enclosure, now);
-    updateFan(pumpDrive, now);
+    updatePump(now);
     updatePanel(now);
     updateIr();
 #if !CWC_LEGACY

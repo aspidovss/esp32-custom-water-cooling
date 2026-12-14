@@ -233,9 +233,14 @@ void uploadChunk() {
         ota.started=true;
         ota.before=snapshot();
         setPump(true);
-        if (pumpMosfet && pumpOn) {
+        if (pumpUsesPwm() && pumpOn) {
+            if (pumpRelaySettling) {
+                const uint32_t elapsed = millis() - pumpRelayStarted;
+                if (elapsed < config::relaySettleMs) delay(config::relaySettleMs - elapsed);
+                updatePump(millis());
+            }
             pumpDrive.started = millis();
-            writePwm(pumpDrive, 100);
+            writePwm(pumpDrive, pumpDrive.maximum);
         }
         setFan(radiator,true);
         setFan(enclosure,true);

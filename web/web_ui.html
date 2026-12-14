@@ -15,7 +15,7 @@ input{vertical-align:middle;max-width:50vw}button:disabled{opacity:.5}#notice{mi
 #ir{min-height:1.5em}
 nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:.95rem;margin-bottom:1.1rem}nav a{color:#096666;text-decoration:underline;text-underline-offset:3px}nav a:first-child{margin-right:auto}nav .languages{display:flex;gap:0;border:1px solid #096666;border-radius:8px;overflow:hidden}nav .languages button{margin:0;border:0;border-radius:0;padding:6px 11px;background:white;color:#096666;cursor:pointer}nav button[aria-pressed=true]{color:white;background:#096666}
 </style></head>
-<body><main><nav><a href="/settings">[[Settings & updates · CWC 1.5.2||Настройки Wi-Fi и обновление · CWC 1.5.2]]</a><a href="/settings#reset-settings">[[Reset settings||Сброс настроек]]</a><a href="https://github.com/aspidovss/esp32-custom-water-cooling" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
+<body><main><nav><a href="/settings">[[Settings & updates · CWC 1.7.0||Настройки Wi-Fi и обновление · CWC 1.7.0]]</a><a href="/settings#reset-settings">[[Reset settings||Сброс настроек]]</a><a href="https://github.com/aspidovss/esp32-custom-water-cooling" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
 <div class="languages" role="group" aria-label="[[Language||Язык]]"><button lang="en" aria-pressed="[[true||false]]" onclick="changeLanguage('en')">EN</button><button lang="ru" aria-pressed="[[false||true]]" onclick="changeLanguage('ru')">RU</button></div></nav>
 <h1>[[Cooling controller||Контроллер охлаждения]]</h1>
 <p id="mode" role="status">[[Connecting…||Подключение…]]</p>
@@ -29,15 +29,26 @@ nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:.95rem;mar
 <p><label>[[Pump control||Режим управления помпой]] <select id="pumpMode">
 <option value="relay">[[Relay||Реле]]</option>
 <option value="mosfet">MOSFET PWM</option>
+<option value="relay-mosfet">[[Relay + MOSFET PWM||Реле + MOSFET PWM]]</option>
 </select></label></p>
 <small>[[Stop the pump to change the mode. Use PWM only with a compatible pump.||Выключите помпу перед сменой режима. Используйте ШИМ только с совместимой помпой.]]</small>
 <div id="pumpControls" hidden>
-<p><label>[[Minimum PWM (%)||Минимальный ШИМ (%)]] <input id="pumpMinimum" type="number" min="1" max="100" step="1" required></label>
-<button id="pumpMinimumApply">[[Save minimum||Сохранить минимум]]</button></p>
-<p><label>PWM <input id="pumpPwm" type="range" min="70" max="100" value="100">
+<p><label>Min (%) <input id="pumpMinimum" type="number" min="1" max="100" step="1" required></label>
+<label>Max (%) <input id="pumpMaximum" type="number" min="1" max="100" step="1" required></label>
+<button id="pumpRangeApply">[[Save range||Сохранить диапазон]]</button></p>
+<p><label>PWM <input id="pumpPwm" type="range" min="60" max="100" value="100">
 <output id="pumpValue" for="pumpPwm">100%</output></label>
 <button id="pumpApply">[[Apply||Применить]]</button>
-<span id="pumpApplied"></span></p></div></section>
+<span id="pumpApplied"></span></p>
+<fieldset>
+<legend>[[Pump startup timing||Время запуска помпы]]</legend>
+<p><label>[[Time at maximum (ms)||Время на максимуме (мс)]] <input id="pumpBoostMs" type="range" min="0" max="10000" step="1" value="2000">
+<output id="pumpBoostValue" for="pumpBoostMs">2000</output></label></p>
+<p><label>[[Ramp down time (ms)||Время снижения (мс)]] <input id="pumpRampMs" type="range" min="0" max="10000" step="1" value="1500">
+<output id="pumpRampValue" for="pumpRampMs">1500</output></label></p>
+<button id="pumpTimingApply">[[Save timing||Сохранить время]]</button>
+<small>[[Applies on the next pump start.||Применится при следующем запуске помпы.]]</small>
+</fieldset></div></section>
 <section><h2>[[Radiator fans||Вентиляторы СЖО]]</h2><p id="fans">[[Connecting…||Подключение…]]</p>
 <button data-command="fans on">[[Power on||Подать питание]]</button><button data-command="fans off">[[Power off||Отключить питание]]</button>
 <p><label>[[PWM||ШИМ]] <input id="pwm" type="range" min="0" max="100" value="0">
@@ -139,6 +150,7 @@ const keyButtons = keys.map(([face, name, color, ink], index) => {
 });
 const errors = {
   pumpRunning:'[[Stop the pump before changing its control mode.||Выключите помпу перед сменой режима.]]',
+  pumpTime:'[[Enter times from 0 to 10000 ms.||Введите время от 0 до 10000 мс.]]',
   pumpRange:'[[Select a PWM value within the displayed range.||Выберите ШИМ в допустимом диапазоне.]]',empty:'[[No command saved here.||В этой ячейке нет команды.]]', learning:'[[Wait for recording to finish.||Сначала дождитесь окончания записи.]]',
   storage:'[[Storage unavailable.||Хранилище недоступно.]]', pwm:'[[PWM output unavailable.||Выход ШИМ недоступен.]]', idle:'[[Select a button to record first.||Сначала выберите клавишу для записи.]]',
   sending:'[[Wait for transmission to finish or press Stop.||Дождитесь окончания передачи или нажмите «Остановить».]]',
@@ -149,13 +161,24 @@ function render(state) {
   byId('mode').textContent += state.bleConnected ? ' [[· BLE connected||· BLE подключено]]' : ' [[· Waiting for a BLE client||· ожидание подключения BLE]]';
   byId('pump').textContent = state.pump ? '[[On||Включена]]' : '[[Off||Выключена]]';
   byId('pumpMode').value = state.pumpMode;
-  byId('pumpMode').disabled = state.pump || !state.pumpPwmReady;
-  byId('pumpControls').hidden = state.pumpMode !== 'mosfet';
+  byId('pumpMode').disabled = state.pump;
+  for (const option of byId('pumpMode').options) {
+    option.disabled = option.value !== 'relay' && !state.pumpPwmReady;
+  }
+  byId('pumpControls').hidden = state.pumpMode === 'relay';
   byId('pumpPwm').min = state.pumpMinimum;
-  if (!editing.has('pumpMinimum')) byId('pumpMinimum').value = state.pumpMinimum;
+  byId('pumpPwm').max = state.pumpMaximum;
+  if (!editing.has('pumpRange')) {
+    byId('pumpMinimum').value = state.pumpMinimum;
+    byId('pumpMaximum').value = state.pumpMaximum;
+  }
   if (!editing.has('pumpPwm')) {
     byId('pumpPwm').value = state.pumpPwm;
     byId('pumpValue').textContent = state.pumpPwm + '%';
+  }
+  if (!editing.has('pumpTiming')) {
+    byId('pumpBoostMs').value = byId('pumpBoostValue').textContent = state.pumpBoostMs;
+    byId('pumpRampMs').value = byId('pumpRampValue').textContent = state.pumpRampMs;
   }
   byId('pumpApplied').textContent = '[[Applied||Фактически]] ' + state.pumpApplied + '%';
   renderFan('fans', 'pwm', 'value', state.fans, state.applied, state.pwm, state.minPwm, state.maxPwm);
@@ -257,17 +280,28 @@ byId('pumpMode').onchange = () => {
   editing.delete('pumpPwm');
   request('pump mode ' + byId('pumpMode').value);
 };
-function bindMinimum(input, button, slider, command) {
-  const minimum = byId(input);
-  minimum.oninput = () => editing.add(input);
-  byId(button).onclick = () => {
-    if (!minimum.reportValidity()) return;
-    editing.delete(input);
-    editing.delete(slider);
-    request(command + ' ' + minimum.valueAsNumber);
+const pumpMin = byId('pumpMinimum'), pumpMax = byId('pumpMaximum');
+pumpMin.oninput = pumpMax.oninput = () => editing.add('pumpRange');
+byId('pumpRangeApply').onclick = () => {
+  if (!pumpMin.reportValidity() || !pumpMax.reportValidity()) return;
+  if (pumpMin.valueAsNumber > pumpMax.valueAsNumber) {
+    byId('notice').textContent = '[[Minimum must not exceed maximum.||Минимум должен быть не выше максимума.]]';
+    return;
+  }
+  editing.delete('pumpRange');
+  editing.delete('pumpPwm');
+  request('pumprange ' + pumpMin.valueAsNumber + ' ' + pumpMax.valueAsNumber);
+};
+for (const [input, output] of [['pumpBoostMs','pumpBoostValue'],['pumpRampMs','pumpRampValue']]) {
+  byId(input).oninput = () => {
+    editing.add('pumpTiming');
+    byId(output).textContent = byId(input).value;
   };
 }
-bindMinimum('pumpMinimum', 'pumpMinimumApply', 'pumpPwm', 'pumpmin');
+byId('pumpTimingApply').onclick = () => {
+  editing.delete('pumpTiming');
+  request('pumptime ' + byId('pumpBoostMs').value + ' ' + byId('pumpRampMs').value);
+};
 bindSlider('pumpPwm', 'pumpValue', 'pumpApply', 'pumppwm');
 bindSlider('pwm', 'value', 'apply', 'pwm');
 bindSlider('casePwm', 'caseValue', 'caseApply', 'casepwm');

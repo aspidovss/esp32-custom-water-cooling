@@ -1,4 +1,4 @@
-# ESP32 Custom Water Cooling · Standard 1.5.2
+# ESP32 Custom Water Cooling · Standard 1.7.0
 
 [Русская версия](README.ru.md) · [Wiring diagram](wiring.svg) · [Relay connections](wiring-relay.svg) · [Enclosure models](STL/)
 
@@ -39,13 +39,19 @@ Choose **Reset settings** in the menu to open the factory reset section. The res
 
 Open **Settings → Fan PWM ranges** to set separate Min and Max values for the radiator and enclosure. Enter an integer Min from 0 to 100% and Max from 1 to 100%. A target of 0% leaves PWM at zero even when the channel is enabled. Equal values give a fixed speed whenever the fan is on. The defaults are 50–100% for the radiator and 40–100% for the enclosure. The firmware saves both limits and clamps the current target to the new range. The maximum applies during startup and OTA. Verify each fan starts reliably at the configured maximum and remains stable at the configured minimum. [OUWCC range protocol](OUWCC-1.2.md#fan-pwm-ranges-in-standard-150).
 
-## Pump control · 1.4.0
+## Pump control · 1.7.0
+
+In the Pump section, **Pump startup timing** sets the time at maximum duty and the ramp-down time independently from 0 to 10,000 ms. The defaults are 2,000 ms and 1,500 ms. A zero value skips that stage. Save applies the timing on the next start. The combined mode retains a separate 50 ms relay settling delay.
+
+Updated OUWCC builds can also adjust the live pump duty with a manual slider or a separate temperature curve.
 
 [Pump wiring diagram](wiring-pump.svg)
 
-On the main web page, turn the pump off and choose **Relay** or **MOSFET PWM** in the Pump section. Relay is the default on existing installations and uses GPIO25. In MOSFET mode, wire the PWM input to GPIO16 and connect the controller ground to the ESP32 ground. Use a single power path to the pump. The firmware keeps the unused pump output off. GPIO16 must be available on your ESP32 module. Check the [Espressif pin notes](https://documentation.espressif.com/esp32-wroom-32e_esp32-wroom-32ue_datasheet_en.pdf#page=12) if the module has PSRAM.
+On the main web page, turn the pump off and choose **Relay**, **MOSFET PWM** or **Relay + MOSFET PWM** in the Pump section. Relay is the default on existing installations and uses GPIO25. In MOSFET mode, wire the PWM input to GPIO16 and connect the controller ground to the ESP32 ground. Use a single power path to the pump. In the individual modes, the unused output stays off. GPIO16 must be available on your ESP32 module. Check the [Espressif pin notes](https://documentation.espressif.com/esp32-wroom-32e_esp32-wroom-32ue_datasheet_en.pdf#page=12) if the module has PSRAM.
 
-The MOSFET mode uses 1 kHz PWM. It starts at 100% for two seconds and ramps to the saved setting over 1.5 seconds. The default range is 70–100%, with an initial target of 100%. **Minimum PWM** sets the lower bound between 1% and 100%. Raising it above the current target raises the target too. Confirm that your pump supports PWM on its power input and verify stable circulation before lowering the setting. The displayed value is PWM duty and the BLE flow status is simulated. The mode, minimum and target survive restarts. [OUWCC pump status protocol](OUWCC-1.2.md#pump-status-in-standard-140). Web, BLE and encoder on/off controls all use the selected output.
+For **Relay + MOSFET PWM**, connect GPIO25 to relay IN1 and GPIO16 to MOSFET PWM/TRIG. Route PSU +12 V through relay COM and NO to MOSFET DC+. Connect PSU negative to MOSFET DC−, share the signal ground and wire the pump to OUT+ and OUT−. Select the combined mode only after wiring this series path. On start, the firmware closes the relay and waits 50 ms before enabling PWM. On stop, it zeros PWM and opens the relay.
+
+Both MOSFET modes use 1 kHz PWM. The pump starts at the configured maximum for two seconds and ramps to the target over 1.5 seconds. The default range is 60–100%, with an initial target of 100%. At a 12 V supply, 60% duty corresponds to an average of about 7.2 V for ideal PWM. Set Min and Max in the Pump section. The web interface accepts 1–100% and the firmware clamps the target to the selected range. Existing saved settings are retained. Confirm that your pump supports PWM on its power input and verify stable circulation before lowering the setting. The displayed value is PWM duty and the BLE flow status is simulated. The mode, range and target survive restarts. [OUWCC pump status protocol](OUWCC-1.2.md#pump-status-in-standard-140). Web, BLE and encoder on/off controls all use the selected output.
 
 ## Web interface · 1.3.0
 
@@ -73,7 +79,7 @@ python .\cwc_wifi.py
 
 Add --client-only to disable the access point after a successful connection. The [OUWCC developer guide](OUWCC-1.2.md) describes Windows rediscovery and the encrypted provisioning protocol.
 
-## Install Standard 1.5.2
+## Install Standard 1.7.0
 
 | Build | First installation | Web update |
 |---|---|---|
@@ -94,7 +100,7 @@ Set-Location esp32-custom-water-cooling
 $pio = "$env:USERPROFILE\.platformio\penv\Scripts\pio.exe"
 ```
 
-**Upgrading from CWC 1.0 with a single application partition?** Migrate to Standard 1.5.2 over USB first. The migration script backs up the old flash and moves the access key and IR records to the new storage location. Use the PlatformIO Python environment from the project root and replace `COM3` with your port. Skip this step on a blank board or a board already using the dual-slot layout.
+**Upgrading from CWC 1.0 with a single application partition?** Migrate to Standard 1.7.0 over USB first. The migration script backs up the old flash and moves the access key and IR records to the new storage location. Use the PlatformIO Python environment from the project root and replace `COM3` with your port. Skip this step on a blank board or a board already using the dual-slot layout.
 
 ```powershell
 & "$env:USERPROFILE\.platformio\penv\Scripts\python.exe" .\migrate_usb.py COM3 hardware
@@ -132,7 +138,15 @@ Use `--wifi off` to disable Wi-Fi while keeping BLE available, `--wifi ap` to re
 
 ### Web updates
 
-Use the matching **OTA** file on `/settings` after the first USB installation. During upload, the controller runs the pump at full power and the fan groups at their configured maxima. Fill the loop first and allow for a cooling interruption during reboot. Use a trusted network and trusted firmware files. The web interface uses HTTP and the image check does not authenticate the publisher.
+Use the matching **OTA** file on `/settings` after the first USB installation. During upload, the controller runs the pump and fan groups at their configured maxima. Fill the loop first and allow for a cooling interruption during reboot. Use a trusted network and trusted firmware files. The web interface uses HTTP and the image check does not authenticate the publisher.
+
+## OLED and encoder
+
+The SSD1306 shows the active IP, current BLE key and uptime in the top zone. The fan animation follows applied PWM and the drop animation follows the commanded pump state. The display has no speed or flow sensor feedback.
+
+Turn the encoder to select one of the three zones. Click the top zone to enter **SETTINGS**. Click **LAYOUT H / V1 / V2** to cycle between landscape and the two portrait rotations. **FAN RAD / CASE** selects the fan shown and controlled on the screen. Both choices survive a restart. Change the orientation remotely in **Settings → OLED**.
+
+Click the fan or PWM pump zone to adjust its target in 5-point steps within the configured range. Click again to exit. Hold the button for at least 650 ms and release to toggle the selected output. In relay-only pump mode a click toggles the pump. A continuous 10-second hold restores network access. Display colors follow the fixed physical bands of the OLED panel.
 
 ## Reference wiring
 

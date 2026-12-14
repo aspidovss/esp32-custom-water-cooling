@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1180" height="468" viewBox="0 0 1180 468" role="img" aria-labelledby="title">
+<title id="title">Черновик OLED 128 на 64 пикселя для CWC</title>
+<style>text{font-family:Segoe UI,Arial,sans-serif}.oled{font-family:Consolas,monospace;font-weight:bold}.muted{fill:#63738b}.label{fill:#192d44;font-weight:650}</style>
+<rect width="1180" height="468" fill="#eff3f7"/>
+<text x="34" y="46" class="label" font-size="29">Главный экран CWC</text>
+<text x="34" y="73" class="muted" font-size="16">OLED 128 × 64 · жёлтая верхняя полоса и голубая область состояния</text>
+<rect x="34" y="100" width="542" height="334" rx="15" fill="white" stroke="#d4dfeb"/>
+<rect x="604" y="100" width="542" height="334" rx="15" fill="white" stroke="#d4dfeb"/>
+<text x="52" y="133" class="label" font-size="19">Рабочий режим</text>
+<text x="622" y="133" class="label" font-size="19">Помпа и вентилятор выключены</text>
+
+<g transform="translate(49 153) scale(4)">
+<rect width="128" height="64" rx="2" fill="#060b10"/>
+<path d="M1 16.5h126" stroke="#736732" stroke-width=".6"/>
+<rect x="1" y="19" width="61" height="44" rx="1" fill="#060b10" stroke="#70d9ff" stroke-width="1"/>
+<rect x="66" y="19" width="61" height="44" rx="1" fill="#060b10" stroke="#132b35" stroke-width="0.65"/>
+<text x="3" y="7" text-anchor="start" class="oled" font-size="6.5" fill="#efda63">192.168.1.22</text>
+<text x="125" y="7" text-anchor="end" class="oled" font-size="6.5" fill="#efda63">02:18</text>
+<text x="3" y="14" text-anchor="start" class="oled" font-size="6.5" fill="#efda63">BLE 0123456789ABCDEF</text>
+<text x="125" y="14" text-anchor="end" class="oled" font-size="6" fill="#efda63">MENU</text>
+<text x="5" y="26" text-anchor="start" class="oled" font-size="6.4" fill="#70d9ff">FAN</text>
+<text x="70" y="26" text-anchor="start" class="oled" font-size="6.4" fill="#70d9ff">PUMP</text>
+<text x="58" y="26" text-anchor="end" class="oled" font-size="6.4" fill="#70d9ff">&gt;</text>
+<g transform="translate(31.5 40) rotate(35)">
+<circle r="10.6" fill="none" stroke="#70d9ff" stroke-width=".7"/>
+<path transform="rotate(0)" d="M1 -2 Q1 -7 5 -9 Q9 -7 5 -3 Q3 -1 1 -2Z" fill="#70d9ff"/>
+<path transform="rotate(90)" d="M1 -2 Q1 -7 5 -9 Q9 -7 5 -3 Q3 -1 1 -2Z" fill="#70d9ff"/>
+<path transform="rotate(180)" d="M1 -2 Q1 -7 5 -9 Q9 -7 5 -3 Q3 -1 1 -2Z" fill="#70d9ff"/>
+<path transform="rotate(270)" d="M1 -2 Q1 -7 5 -9 Q9 -7 5 -3 Q3 -1 1 -2Z" fill="#70d9ff"/>
+<circle r="1.8" fill="#70d9ff"/></g>
+<path d="M96.5 27 Q93 32 88.5 39 Q85.5 46 92.5 50 Q97 53 102 49 Q107 45 104 39Z" fill="none" stroke="#70d9ff" stroke-width="1.15"/>
+<path d="M89.5 42 Q93 40 96.5 42 T103 42 Q104 47 100 49 Q95 51 91 47 Q89.5 45 89.5 42Z" fill="#70d9ff"/>
+<circle cx="97" cy="36.5" r="1.1" fill="#70d9ff"/><circle cx="94.5" cy="39" r=".6" fill="#70d9ff"/>
+<text x="31.5" y="60" text-anchor="middle" class="oled" font-size="8" fill="#70d9ff">65%</text>
+<text x="96.5" y="60" text-anchor="middle" class="oled" font-size="7" fill="#70d9ff">ON</text>
+</g>
+<g transform="translate(619 153) scale(4)">
+<rect width="128" height="64" rx="2" fill="#060b10"/>
+<path d="M1 16.5h126" stroke="#736732" stroke-width=".6"/>
+<rect x="1" y="19" width="61" height="44" rx="1" fill="#060b10" stroke="#132b35" stroke-width="0.65"/>
+<rect x="66" y="19" width="61" height="44" rx="1" fill="#060b10" stroke="#70d9ff" stroke-width="1"/>
+<text x="3" y="7" text-anchor="start" class="oled" font-size="6.5" fill="#efda63">192.168.1.22</text>
+<text x="125" y="7" text-anchor="end" class="oled" font-size="6.5" fill="#efda63">02:18</text>
+<text x="3" y="14" text-anchor="start" class="oled" font-size="6.5" fill="#efda63">BLE 0123456789ABCDEF</text>
+<text x="125" y="14" text-anchor="end" class="oled" font-size="6" fill="#efda63">MENU</text>
+<text x="5" y="26" text-anchor="start" class="oled" font-size="6.4" fill="#2d7694">FAN</text>
+<text x="70" y="26" text-anchor="start" class="oled" font-size="6.4" fill="#2d7694">PUMP</text>
+<text x="123" y="26" text-anchor="end" class="oled" font-size="6.4" fill="#70d9ff">&gt;</text>
+<g transform="translate(31.5 40) rotate(0)">
+<circle r="10.6" fill="none" stroke="#2d7694" stroke-width=".7"/>
+<path transform="rotate(0)" d="M1 -2 Q1 -7 5 -9 Q9 -7 5 -3 Q3 -1 1 -2Z" fill="#2d7694"/>
+<path transform="rotate(90)" d="M1 -2 Q1 -7 5 -9 Q9 -7 5 -3 Q3 -1 1 -2Z" fill="#2d7694"/>
+<path transform="rotate(180)" d="M1 -2 Q1 -7 5 -9 Q9 -7 5 -3 Q3 -1 1 -2Z" fill="#2d7694"/>
+<path transform="rotate(270)" d="M1 -2 Q1 -7 5 -9 Q9 -7 5 -3 Q3 -1 1 -2Z" fill="#2d7694"/>
+<circle r="1.8" fill="#2d7694"/></g>
+<path d="M96.5 27 Q93 32 88.5 39 Q85.5 46 92.5 50 Q97 53 102 49 Q107 45 104 39Z" fill="none" stroke="#2d7694" stroke-width="1.15"/>
+<text x="31.5" y="60" text-anchor="middle" class="oled" font-size="8" fill="#2d7694">0%</text>
+<text x="96.5" y="60" text-anchor="middle" class="oled" font-size="7" fill="#2d7694">OFF</text>
+</g>
+<text x="52" y="433" class="muted" font-size="13"></text>
+<text x="52" y="451" class="muted" font-size="14">Рамка показывает выбранную зону. Ключ в макете вымышленный.</text>
+<text x="622" y="451" class="muted" font-size="14">Цветные полосы соответствуют физическим цветам OLED.</text>
+</svg>
