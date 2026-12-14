@@ -26,7 +26,7 @@
 #if CWC_LEGACY
 #define CWC_VERSION "1.4.0-legacy"
 #else
-#define CWC_VERSION "1.5.1"
+#define CWC_VERSION "1.5.2"
 #include <mbedtls/base64.h>
 #include <mbedtls/pkcs5.h>
 #endif

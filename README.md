@@ -1,4 +1,4 @@
-# ESP32 Custom Water Cooling · Standard 1.5.1
+# ESP32 Custom Water Cooling · Standard 1.5.2
 
 [Русская версия](README.ru.md) · [Wiring diagram](wiring.svg) · [Relay connections](wiring-relay.svg) · [Enclosure models](STL/)
 
@@ -28,6 +28,12 @@ For the Mk1 profile, see the [Legacy installation guide](README-Legacy.md) and [
 - Provides a local web interface, Wi-Fi setup, firmware updates, an OLED display and a rotary encoder.
 
 > **Flow is simulated.** The controller reports normal flow whenever the pump is commanded on. It cannot detect a stalled pump, a blockage or a leak. Fan percentages represent PWM duty, not measured RPM. Verify circulation independently before applying a heat load.
+
+## Bluetooth key and reset menu · 1.5.2
+
+On the home page choose **Show Bluetooth key** to see the key used by OUWCC. If a separate BLE key is configured, the page shows that key. The key is hidden again after 30 seconds or when you leave the tab.
+
+Choose **Reset settings** in the menu to open the factory reset section. The reset requires typing RESET, erases stored settings and reboots the controller with outputs off. For web-login recovery alone, use the USB command RESET WEB described below.
 
 ## Fan PWM ranges · 1.5.0
 
@@ -67,7 +73,7 @@ python .\cwc_wifi.py
 
 Add --client-only to disable the access point after a successful connection. The [OUWCC developer guide](OUWCC-1.2.md) describes Windows rediscovery and the encrypted provisioning protocol.
 
-## Install Standard 1.5.1
+## Install Standard 1.5.2
 
 | Build | First installation | Web update |
 |---|---|---|
@@ -88,7 +94,7 @@ Set-Location esp32-custom-water-cooling
 $pio = "$env:USERPROFILE\.platformio\penv\Scripts\pio.exe"
 ```
 
-**Upgrading from CWC 1.0 with a single application partition?** Migrate to Standard 1.5.1 over USB first. The migration script backs up the old flash and moves the access key and IR records to the new storage location. Use the PlatformIO Python environment from the project root and replace `COM3` with your port. Skip this step on a blank board or a board already using the dual-slot layout.
+**Upgrading from CWC 1.0 with a single application partition?** Migrate to Standard 1.5.2 over USB first. The migration script backs up the old flash and moves the access key and IR records to the new storage location. Use the PlatformIO Python environment from the project root and replace `COM3` with your port. Skip this step on a blank board or a board already using the dual-slot layout.
 
 ```powershell
 & "$env:USERPROFILE\.platformio\penv\Scripts\python.exe" .\migrate_usb.py COM3 hardware

@@ -15,10 +15,15 @@ input{vertical-align:middle;max-width:50vw}button:disabled{opacity:.5}#notice{mi
 #ir{min-height:1.5em}
 nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:.95rem;margin-bottom:1.1rem}nav a{color:#096666;text-decoration:underline;text-underline-offset:3px}nav a:first-child{margin-right:auto}nav .languages{display:flex;gap:0;border:1px solid #096666;border-radius:8px;overflow:hidden}nav .languages button{margin:0;border:0;border-radius:0;padding:6px 11px;background:white;color:#096666;cursor:pointer}nav button[aria-pressed=true]{color:white;background:#096666}
 </style></head>
-<body><main><nav><a href="/settings">[[Settings & updates · CWC 1.5.1||Настройки Wi-Fi и обновление · CWC 1.5.1]]</a><a href="https://github.com/aspidovss/esp32-custom-water-cooling" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
+<body><main><nav><a href="/settings">[[Settings & updates · CWC 1.5.2||Настройки Wi-Fi и обновление · CWC 1.5.2]]</a><a href="/settings#reset-settings">[[Reset settings||Сброс настроек]]</a><a href="https://github.com/aspidovss/esp32-custom-water-cooling" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
 <div class="languages" role="group" aria-label="[[Language||Язык]]"><button lang="en" aria-pressed="[[true||false]]" onclick="changeLanguage('en')">EN</button><button lang="ru" aria-pressed="[[false||true]]" onclick="changeLanguage('ru')">RU</button></div></nav>
 <h1>[[Cooling controller||Контроллер охлаждения]]</h1>
 <p id="mode" role="status">[[Connecting…||Подключение…]]</p>
+<section><h2>[[Connect with Bluetooth||Подключение по Bluetooth]]</h2>
+<p>[[Select CWC1.0 in OUWCC. If prompted, use the key below.||Выберите CWC1.0 в OUWCC. Если программа запросит ключ, воспользуйтесь кнопкой ниже.]]</p>
+<button type="button" id="showBleKey" aria-expanded="false" aria-controls="bleKeyValue">[[Show Bluetooth key||Показать ключ Bluetooth]]</button>
+<output id="bleKeyValue" hidden aria-live="polite"></output>
+<p id="bleKeyStatus" role="status"></p></section>
 <section><h2>[[Pump||Помпа]]</h2><p id="pump">[[Connecting…||Подключение…]]</p>
 <button data-command="pump on">[[Turn on||Включить]]</button><button data-command="pump off">[[Turn off||Выключить]]</button>
 <p><label>[[Pump control||Режим управления помпой]] <select id="pumpMode">
@@ -67,6 +72,43 @@ function changeLanguage(lang){
  location.reload();
 }
 const byId = id => document.getElementById(id);
+let bleKeyTimer, bleKeyRequest;
+function hideBleKey(){
+  clearTimeout(bleKeyTimer);
+  if (bleKeyRequest) bleKeyRequest.abort();
+  bleKeyRequest = undefined;
+  byId('bleKeyValue').textContent = '';
+  byId('bleKeyValue').hidden = true;
+  byId('showBleKey').textContent = '[[Show Bluetooth key||Показать ключ Bluetooth]]';
+  byId('showBleKey').setAttribute('aria-expanded', 'false');
+}
+byId('showBleKey').onclick = async () => {
+  byId('bleKeyStatus').textContent = '';
+  if (bleKeyRequest || !byId('bleKeyValue').hidden) return hideBleKey();
+  const controller = new AbortController();
+  bleKeyRequest = controller;
+  try {
+    const response = await fetch('/api/ble/key', {
+      method:'POST', headers:{'X-Controller-Command':'1'}, cache:'no-store', signal:controller.signal
+    });
+    if (!response.ok) throw new Error();
+    const key = await response.text();
+    if (bleKeyRequest !== controller || document.hidden) return;
+    if (!/^[0-9a-fA-F]{16}$/.test(key)) throw new Error();
+    byId('bleKeyValue').textContent = key;
+    byId('bleKeyValue').hidden = false;
+    byId('showBleKey').textContent = '[[Hide Bluetooth key||Скрыть ключ Bluetooth]]';
+    byId('showBleKey').setAttribute('aria-expanded', 'true');
+    bleKeyTimer = setTimeout(hideBleKey, 30000);
+  } catch {
+    if (!controller.signal.aborted) byId('bleKeyStatus').textContent =
+      '[[Could not read the Bluetooth key. Check your connection.||Не удалось получить ключ Bluetooth. Проверьте подключение.]]';
+  } finally {
+    if (bleKeyRequest === controller) bleKeyRequest = undefined;
+  }
+};
+document.addEventListener('visibilitychange', () => { if (document.hidden) hideBleKey(); });
+window.addEventListener('pagehide', hideBleKey);
 let busy = false, pendingCommand;
 const editing = new Set();
 const keys = [

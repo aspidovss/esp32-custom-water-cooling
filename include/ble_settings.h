@@ -45,6 +45,16 @@ void resetBle() {
 }
 
 void bleRoutes() {
+#if !CWC_LEGACY
+    web.on("/api/ble/key",HTTP_POST,[](){
+        if (!allowed()) return;
+        if (!bleServer || !bleKey[0]) {
+            web.send(503,"text/plain","BLE unavailable");
+            return;
+        }
+        web.send(200,"text/plain",bleKey);
+    });
+#endif
     web.on("/api/ble",HTTP_GET,[](){
         if (!webAuthorized()) return;
         bool linked=connection.load() & 1;
