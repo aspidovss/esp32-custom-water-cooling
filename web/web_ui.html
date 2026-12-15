@@ -15,7 +15,7 @@ input{vertical-align:middle;max-width:50vw}button:disabled{opacity:.5}#notice{mi
 #ir{min-height:1.5em}
 nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:.95rem;margin-bottom:1.1rem}nav a{color:#096666;text-decoration:underline;text-underline-offset:3px}nav a:first-child{margin-right:auto}nav .languages{display:flex;gap:0;border:1px solid #096666;border-radius:8px;overflow:hidden}nav .languages button{margin:0;border:0;border-radius:0;padding:6px 11px;background:white;color:#096666;cursor:pointer}nav button[aria-pressed=true]{color:white;background:#096666}
 </style></head>
-<body><main><nav><a href="/settings">[[Settings & updates · CWC 1.7.0||Настройки Wi-Fi и обновление · CWC 1.7.0]]</a><a href="/settings#reset-settings">[[Reset settings||Сброс настроек]]</a><a href="https://github.com/aspidovss/esp32-custom-water-cooling" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
+<body><main><nav><a href="/settings">[[Settings & updates · CWC 1.8.0||Настройки Wi-Fi и обновление · CWC 1.8.0]]</a><a href="/settings#reset-settings">[[Reset settings||Сброс настроек]]</a><a href="https://github.com/aspidovss/esp32-custom-water-cooling" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
 <div class="languages" role="group" aria-label="[[Language||Язык]]"><button lang="en" aria-pressed="[[true||false]]" onclick="changeLanguage('en')">EN</button><button lang="ru" aria-pressed="[[false||true]]" onclick="changeLanguage('ru')">RU</button></div></nav>
 <h1>[[Cooling controller||Контроллер охлаждения]]</h1>
 <p id="mode" role="status">[[Connecting…||Подключение…]]</p>
@@ -40,12 +40,18 @@ nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:.95rem;mar
 <output id="pumpValue" for="pumpPwm">100%</output></label>
 <button id="pumpApply">[[Apply||Применить]]</button>
 <span id="pumpApplied"></span></p>
+<fieldset id="pumpFrequencySettings" disabled>
+<legend>[[Pump PWM frequency||Частота ШИМ помпы]]</legend>
+<p><label>[[Frequency (Hz)||Частота (Гц)]] <input id="pumpFrequencyHz" type="number" min="100" max="30000" step="1" required></label>
+<button id="pumpFrequencyApply">[[Save frequency||Сохранить частоту]]</button></p>
+<small>[[Stop the pump to change the frequency. Default is 20000 Hz.||Выключите помпу, чтобы изменить частоту. По умолчанию 20000 Гц.]]</small>
+</fieldset>
 <fieldset>
 <legend>[[Pump startup timing||Время запуска помпы]]</legend>
-<p><label>[[Time at maximum (ms)||Время на максимуме (мс)]] <input id="pumpBoostMs" type="range" min="0" max="10000" step="1" value="2000">
-<output id="pumpBoostValue" for="pumpBoostMs">2000</output></label></p>
-<p><label>[[Ramp down time (ms)||Время снижения (мс)]] <input id="pumpRampMs" type="range" min="0" max="10000" step="1" value="1500">
-<output id="pumpRampValue" for="pumpRampMs">1500</output></label></p>
+<p><label>[[Time at maximum (ms)||Время на максимуме (мс)]] <input id="pumpBoostSlider" type="range" min="0" max="10000" step="1" value="2000"></label>
+<input id="pumpBoostMs" type="number" min="0" max="10000" step="1" value="2000" required aria-label="[[Time at maximum (ms)||Время на максимуме (мс)]]"></p>
+<p><label>[[Ramp down time (ms)||Время снижения (мс)]] <input id="pumpRampSlider" type="range" min="0" max="10000" step="1" value="1500"></label>
+<input id="pumpRampMs" type="number" min="0" max="10000" step="1" value="1500" required aria-label="[[Ramp down time (ms)||Время снижения (мс)]]"></p>
 <button id="pumpTimingApply">[[Save timing||Сохранить время]]</button>
 <small>[[Applies on the next pump start.||Применится при следующем запуске помпы.]]</small>
 </fieldset></div></section>
@@ -54,12 +60,56 @@ nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:.95rem;mar
 <p><label>[[PWM||ШИМ]] <input id="pwm" type="range" min="0" max="100" value="0">
 <output id="value" for="pwm">0%</output></label>
 <button id="apply">[[Apply||Применить]]</button></p>
+<fieldset>
+<legend>[[PWM range||Диапазон ШИМ]]</legend>
+<p><label>Min (%) <input id="fansMinimum" type="number" min="0" max="100" step="1" required></label>
+<label>Max (%) <input id="fansMaximum" type="number" min="1" max="100" step="1" required></label>
+<button id="fansRangeApply">[[Save range||Сохранить диапазон]]</button></p>
+<small>[[The maximum also limits startup.||Максимум действует и при запуске.]]</small>
+</fieldset>
+<fieldset id="fansFrequencySettings" disabled>
+<legend>[[Radiator fan PWM frequency||Частота ШИМ вентиляторов СЖО]]</legend>
+<p><label>[[Frequency (Hz)||Частота (Гц)]] <input id="fansFrequencyHz" type="number" min="100" max="20000" step="1" required></label>
+<button id="fansFrequencyApply">[[Save frequency||Сохранить частоту]]</button></p>
+<small>[[Turn off the radiator fans to change the frequency. Default is 1000 Hz.||Выключите вентиляторы СЖО, чтобы изменить частоту. По умолчанию 1000 Гц.]]</small>
+</fieldset>
+<fieldset>
+<legend>[[Radiator fan startup timing||Время запуска вентиляторов СЖО]]</legend>
+<p><label>[[Time at maximum (ms)||Время на максимуме (мс)]] <input id="fansBoostSlider" type="range" min="0" max="10000" step="1" value="2000"></label>
+<input id="fansBoostMs" type="number" min="0" max="10000" step="1" value="2000" required aria-label="[[Time at maximum (ms)||Время на максимуме (мс)]]"></p>
+<p><label>[[Ramp down time (ms)||Время снижения (мс)]] <input id="fansRampSlider" type="range" min="0" max="10000" step="1" value="1500"></label>
+<input id="fansRampMs" type="number" min="0" max="10000" step="1" value="1500" required aria-label="[[Ramp down time (ms)||Время снижения (мс)]]"></p>
+<button id="fansTimingApply">[[Save timing||Сохранить время]]</button>
+<small>[[Applies on the next start.||Применится при следующем запуске.]]</small>
+</fieldset>
 </section>
 <section><h2>[[Enclosure fan||Кулер корпуса]]</h2><p id="caseFan">[[Connecting…||Подключение…]]</p>
 <button data-command="case on">[[Turn on||Включить]]</button><button data-command="case off">[[Turn off||Выключить]]</button>
 <p><label>[[PWM||ШИМ]] <input id="casePwm" type="range" min="40" max="100" value="65">
 <output id="caseValue" for="casePwm">65%</output></label>
 <button id="caseApply">[[Apply||Применить]]</button></p>
+<fieldset>
+<legend>[[PWM range||Диапазон ШИМ]]</legend>
+<p><label>Min (%) <input id="caseMinimum" type="number" min="0" max="100" step="1" required></label>
+<label>Max (%) <input id="caseMaximum" type="number" min="1" max="100" step="1" required></label>
+<button id="caseRangeApply">[[Save range||Сохранить диапазон]]</button></p>
+<small>[[The maximum also limits startup.||Максимум действует и при запуске.]]</small>
+</fieldset>
+<fieldset id="caseFrequencySettings" disabled>
+<legend>[[Enclosure fan PWM frequency||Частота ШИМ кулера корпуса]]</legend>
+<p><label>[[Frequency (Hz)||Частота (Гц)]] <input id="caseFrequencyHz" type="number" min="100" max="20000" step="1" required></label>
+<button id="caseFrequencyApply">[[Save frequency||Сохранить частоту]]</button></p>
+<small>[[Turn off the enclosure fan to change the frequency. Default is 1000 Hz.||Выключите кулер корпуса, чтобы изменить частоту. По умолчанию 1000 Гц.]]</small>
+</fieldset>
+<fieldset>
+<legend>[[Enclosure fan startup timing||Время запуска кулера корпуса]]</legend>
+<p><label>[[Time at maximum (ms)||Время на максимуме (мс)]] <input id="caseBoostSlider" type="range" min="0" max="10000" step="1" value="2000"></label>
+<input id="caseBoostMs" type="number" min="0" max="10000" step="1" value="2000" required aria-label="[[Time at maximum (ms)||Время на максимуме (мс)]]"></p>
+<p><label>[[Ramp down time (ms)||Время снижения (мс)]] <input id="caseRampSlider" type="range" min="0" max="10000" step="1" value="1500"></label>
+<input id="caseRampMs" type="number" min="0" max="10000" step="1" value="1500" required aria-label="[[Ramp down time (ms)||Время снижения (мс)]]"></p>
+<button id="caseTimingApply">[[Save timing||Сохранить время]]</button>
+<small>[[Applies on the next start.||Применится при следующем запуске.]]</small>
+</fieldset>
 </section>
 <section><h2>[[IR remote||ИК-пульт]]</h2>
 <label><input id="record" type="checkbox"> [[Learn buttons||Режим записи клавиш]]</label>
@@ -150,7 +200,11 @@ const keyButtons = keys.map(([face, name, color, ink], index) => {
 });
 const errors = {
   pumpRunning:'[[Stop the pump before changing its control mode.||Выключите помпу перед сменой режима.]]',
-  pumpTime:'[[Enter times from 0 to 10000 ms.||Введите время от 0 до 10000 мс.]]',
+  pwmFrequencyRunning:'[[Turn off this output before changing its frequency.||Выключите этот канал перед изменением частоты.]]',
+  pwmFrequency:'[[Enter a whole number from 100 to 20000 Hz.||Введите целое число от 100 до 20000 Гц.]]',
+  pumpFrequency:'[[Enter a whole number from 100 to 30000 Hz.||Введите целое число от 100 до 30000 Гц.]]',
+  startupTime:'[[Enter whole numbers from 0 to 10000 ms.||Введите целые числа от 0 до 10000 мс.]]',
+  fanRange:'[[Set Min from 0 to 100% and Max from 1 to 100%. Minimum must not exceed maximum.||Задайте Min от 0 до 100% и Max от 1 до 100%. Минимум должен быть не выше максимума.]]',
   pumpRange:'[[Select a PWM value within the displayed range.||Выберите ШИМ в допустимом диапазоне.]]',empty:'[[No command saved here.||В этой ячейке нет команды.]]', learning:'[[Wait for recording to finish.||Сначала дождитесь окончания записи.]]',
   storage:'[[Storage unavailable.||Хранилище недоступно.]]', pwm:'[[PWM output unavailable.||Выход ШИМ недоступен.]]', idle:'[[Select a button to record first.||Сначала выберите клавишу для записи.]]',
   sending:'[[Wait for transmission to finish or press Stop.||Дождитесь окончания передачи или нажмите «Остановить».]]',
@@ -166,25 +220,42 @@ function render(state) {
     option.disabled = option.value !== 'relay' && !state.pumpPwmReady;
   }
   byId('pumpControls').hidden = state.pumpMode === 'relay';
+  renderFrequency('pump', state.pump || !state.pumpPwmReady, state.pumpFrequencyHz);
   byId('pumpPwm').min = state.pumpMinimum;
   byId('pumpPwm').max = state.pumpMaximum;
-  if (!editing.has('pumpRange')) {
-    byId('pumpMinimum').value = state.pumpMinimum;
-    byId('pumpMaximum').value = state.pumpMaximum;
-  }
+  renderRange('pump', state.pumpMinimum, state.pumpMaximum);
   if (!editing.has('pumpPwm')) {
     byId('pumpPwm').value = state.pumpPwm;
     byId('pumpValue').textContent = state.pumpPwm + '%';
   }
-  if (!editing.has('pumpTiming')) {
-    byId('pumpBoostMs').value = byId('pumpBoostValue').textContent = state.pumpBoostMs;
-    byId('pumpRampMs').value = byId('pumpRampValue').textContent = state.pumpRampMs;
-  }
+  renderTiming('pump', state.pumpBoostMs, state.pumpRampMs);
   byId('pumpApplied').textContent = '[[Applied||Фактически]] ' + state.pumpApplied + '%';
   renderFan('fans', 'pwm', 'value', state.fans, state.applied, state.pwm, state.minPwm, state.maxPwm);
   renderFan('caseFan', 'casePwm', 'caseValue', state.caseFan, state.caseApplied, state.casePwm, state.caseMinPwm, state.caseMaxPwm);
+  renderRange('fans', state.minPwm, state.maxPwm);
+  renderRange('case', state.caseMinPwm, state.caseMaxPwm);
+  renderFrequency('fans', state.fans || !state.fansPwmReady, state.fansFrequencyHz);
+  renderFrequency('case', state.caseFan || !state.casePwmReady, state.caseFrequencyHz);
+  renderTiming('fans', state.fansBoostMs, state.fansRampMs);
+  renderTiming('case', state.caseBoostMs, state.caseRampMs);
   irState = state;
   renderRemote();
+}
+function renderRange(channel, minimum, maximum) {
+  if (editing.has(channel + 'Range')) return;
+  byId(channel + 'Minimum').value = minimum;
+  byId(channel + 'Maximum').value = maximum;
+}
+function renderFrequency(channel, disabled, frequency) {
+  const field = channel + 'FrequencyHz';
+  byId(channel + 'FrequencySettings').disabled = disabled;
+  if (!editing.has(field)) byId(field).value = frequency;
+}
+function renderTiming(channel, boost, ramp) {
+  if (editing.has(channel + 'Timing')) return;
+  for (const [phase, value] of [['Boost', boost], ['Ramp', ramp]]) {
+    byId(channel + phase + 'Slider').value = byId(channel + phase + 'Ms').value = value;
+  }
 }
 function renderRemote() {
   const recording = byId('record').checked;
@@ -278,30 +349,57 @@ function bindSlider(input, output, apply, command) {
 }
 byId('pumpMode').onchange = () => {
   editing.delete('pumpPwm');
+  editing.delete('pumpFrequencyHz');
   request('pump mode ' + byId('pumpMode').value);
 };
-const pumpMin = byId('pumpMinimum'), pumpMax = byId('pumpMaximum');
-pumpMin.oninput = pumpMax.oninput = () => editing.add('pumpRange');
-byId('pumpRangeApply').onclick = () => {
-  if (!pumpMin.reportValidity() || !pumpMax.reportValidity()) return;
-  if (pumpMin.valueAsNumber > pumpMax.valueAsNumber) {
-    byId('notice').textContent = '[[Minimum must not exceed maximum.||Минимум должен быть не выше максимума.]]';
-    return;
-  }
-  editing.delete('pumpRange');
-  editing.delete('pumpPwm');
-  request('pumprange ' + pumpMin.valueAsNumber + ' ' + pumpMax.valueAsNumber);
-};
-for (const [input, output] of [['pumpBoostMs','pumpBoostValue'],['pumpRampMs','pumpRampValue']]) {
-  byId(input).oninput = () => {
-    editing.add('pumpTiming');
-    byId(output).textContent = byId(input).value;
+for (const channel of ['pump', 'fans', 'case']) {
+  const input = byId(channel + 'FrequencyHz');
+  input.oninput = () => editing.add(input.id);
+  byId(channel + 'FrequencyApply').onclick = () => {
+    if (!input.reportValidity()) return;
+    editing.delete(input.id);
+    request(channel + 'freq ' + input.valueAsNumber);
   };
 }
-byId('pumpTimingApply').onclick = () => {
-  editing.delete('pumpTiming');
-  request('pumptime ' + byId('pumpBoostMs').value + ' ' + byId('pumpRampMs').value);
-};
+for (const [channel, command, slider] of [
+  ['pump', 'pumprange', 'pumpPwm'], ['fans', 'fanrange', 'pwm'], ['case', 'caserange', 'casePwm']
+]) {
+  const range = channel + 'Range';
+  const minimum = byId(channel + 'Minimum'), maximum = byId(channel + 'Maximum');
+  minimum.oninput = maximum.oninput = () => editing.add(range);
+  byId(range + 'Apply').onclick = () => {
+    if (!minimum.reportValidity() || !maximum.reportValidity()) return;
+    if (minimum.valueAsNumber > maximum.valueAsNumber) {
+      byId('notice').textContent = '[[Minimum must not exceed maximum.||Минимум должен быть не выше максимума.]]';
+      return;
+    }
+    editing.delete(range);
+    editing.delete(slider);
+    request(command + ' ' + minimum.valueAsNumber + ' ' + maximum.valueAsNumber);
+  };
+}
+for (const channel of ['pump', 'fans', 'case']) {
+  const timing = channel + 'Timing';
+  for (const phase of ['Boost', 'Ramp']) {
+    const slider = byId(channel + phase + 'Slider');
+    const input = byId(channel + phase + 'Ms');
+    slider.oninput = () => {
+      editing.add(timing);
+      input.value = slider.value;
+    };
+    input.oninput = () => {
+      editing.add(timing);
+      if (input.validity.valid) slider.value = input.value;
+    };
+  }
+  byId(timing + 'Apply').onclick = () => {
+    const boost = byId(channel + 'BoostMs');
+    const ramp = byId(channel + 'RampMs');
+    if (!boost.reportValidity() || !ramp.reportValidity()) return;
+    editing.delete(timing);
+    request(channel + 'time ' + boost.valueAsNumber + ' ' + ramp.valueAsNumber);
+  };
+}
 bindSlider('pumpPwm', 'pumpValue', 'pumpApply', 'pumppwm');
 bindSlider('pwm', 'value', 'apply', 'pwm');
 bindSlider('casePwm', 'caseValue', 'caseApply', 'casepwm');

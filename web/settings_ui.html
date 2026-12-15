@@ -55,19 +55,6 @@ summary{cursor:pointer;color:#076c69;padding:.6rem 0}#loginForm label{display:bl
 </select></label>
 <button id="oledApply">[[Save orientation||Сохранить ориентацию]]</button>
 <output id="oledStatus" role="status"></output></section>
-<section><h2>[[Fan PWM ranges||Диапазоны ШИМ вентиляторов]]</h2>
-<small>[[Set Min from 0 to 100% and Max from 1 to 100%. The maximum also limits startup. Verify that every fan starts and runs reliably at these settings.||Задайте Min от 0 до 100% и Max от 1 до 100%. Максимум действует и при запуске. Проверьте запуск и устойчивую работу всех вентиляторов.]]</small>
-<fieldset><legend>[[Radiator fans||Вентиляторы СЖО]]</legend>
-<label>Min (%) <input id="radMin" type="number" min="0" max="100" required></label>
-<label>Max (%) <input id="radMax" type="number" min="1" max="100" required></label>
-<button id="radSave">[[Save range||Сохранить диапазон]]</button>
-<output id="radStatus"></output></fieldset>
-<fieldset><legend>[[Enclosure fan||Кулер корпуса]]</legend>
-<label>Min (%) <input id="caseMin" type="number" min="0" max="100" required></label>
-<label>Max (%) <input id="caseMax" type="number" min="1" max="100" required></label>
-<button id="caseSave">[[Save range||Сохранить диапазон]]</button>
-<output id="caseStatus"></output></fieldset>
-</section>
 <section><h2>[[Firmware update||Обновление прошивки]]</h2>
 <p id="variant"></p><input type="file" id="image" accept=".bin" aria-label="[[OTA image||Файл OTA]]">
 <small>[[Uploading runs the pump and fans at their configured maxima. Reboot briefly interrupts cooling. Fill the loop and remove the heat load first. Keep power connected.||При загрузке помпа и оба канала обдува включатся на заданный максимум. При перезагрузке охлаждение кратковременно прервётся. Убедитесь, что контур заполнен и оборудование не зависит от охлаждения. Не отключайте питание.]]</small>
@@ -87,8 +74,6 @@ function changeLanguage(lang){
 }
 const el=id=>document.getElementById(id), say=s=>el('notice').textContent=s;
 let info,busy=false,oledEdited=false;
-const editedRanges=new Set();
-const ranges=[["rad","fanrange","minPwm","maxPwm"],["case","caserange","caseMinPwm","caseMaxPwm"]];
 async function api(url,data){
  const r=await fetch('/api/'+url,data?{method:'POST',headers:{'X-Controller-Command':'1'},body:new URLSearchParams(data)}:{cache:'no-store'});
  const t=await r.text();if(!r.ok)throw Error(t||r.status);return t;
@@ -118,11 +103,8 @@ async function refresh(){
  if(busy)return;
  try{
  const v=JSON.parse(await api('device'));
- const fans=JSON.parse(await api('status'));
- if(!oledEdited)el('oledRotation').value=String(fans.oledRotation);
- for(const [id,,minKey,maxKey] of ranges)if(!editedRanges.has(id)){
-  el(id+'Min').value=fans[minKey];el(id+'Max').value=fans[maxKey];
- }
+ const state=JSON.parse(await api('status'));
+ if(!oledEdited)el('oledRotation').value=String(state.oledRotation);
  if(busy)return;
  if(!info){el('mode').value=v.mode;el('username').value=v.webUser;}
  info=v;
@@ -167,20 +149,6 @@ for(const [id,op] of [['bleDisconnect','disconnect'],['bleReset','reset'],['bleS
  if(!confirm((op==='reset'?'[[Restore the original Bluetooth key?||Вернуть исходный ключ Bluetooth?]] ':op==='key'?'[[Replace the Bluetooth key?||Заменить ключ Bluetooth?]] ':'')+'[[This will disconnect Bluetooth.||Соединение BLE будет прервано.]]'))return;
  await api('ble',data);el('bleSecret').value='';say('[[Done. Select the device again to reconnect.||Готово. Для подключения заново выберите устройство.]]');
 });
-for(const [id,command] of ranges){
- const minimum=el(id+'Min'),maximum=el(id+'Max');
- for(const field of [minimum,maximum])field.oninput=()=>editedRanges.add(id);
- action(id+'Save',async()=>{
-  if(!minimum.reportValidity()||!maximum.reportValidity())return;
-  if(minimum.valueAsNumber>maximum.valueAsNumber){
-   el(id+'Status').textContent='[[Minimum must not exceed maximum.||Минимум должен быть не выше максимума.]]';
-   return;
-  }
-  await api('command',{command:[command,minimum.valueAsNumber,maximum.valueAsNumber].join(' ')});
-  editedRanges.delete(id);
-  el(id+'Status').textContent='[[Range saved.||Диапазон сохранён.]]';
- });
-}
 action('scan',async()=>{
  say('[[Scanning…||Поиск сетей…]]');let s;
  do{s=await api('scan',{});if(s==='wait')await new Promise(r=>setTimeout(r,700))}while(s==='wait');

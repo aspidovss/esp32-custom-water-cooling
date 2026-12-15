@@ -27,7 +27,7 @@
 #if CWC_LEGACY
 #define CWC_VERSION "1.4.0-legacy"
 #else
-#define CWC_VERSION "1.7.0"
+#define CWC_VERSION "1.8.0"
 #include <mbedtls/base64.h>
 #include <mbedtls/pkcs5.h>
 #endif
@@ -60,6 +60,11 @@ bool storageReady = false;
 std::atomic<uint32_t> connection{0};
 std::atomic<bool> uploadLocked{false};
 bool pumpOn = false;
+struct StartupTiming {
+    uint16_t boostMs = config::fanBoostMs;
+    uint16_t rampMs = config::fanRampMs;
+};
+
 struct Fan {
     uint8_t pin;
     uint8_t channel;
@@ -67,29 +72,57 @@ struct Fan {
     uint8_t minimum;
     uint8_t maximum = 100;
     uint8_t target;
+    uint16_t frequencyHz;
+    StartupTiming timing, activeTiming;
     bool ready = false;
     bool on = false;
     uint8_t applied = 0;
     uint32_t started = 0;
 
-    Fan(uint8_t pin, uint8_t channel, bool inverted, uint8_t minimum, uint8_t target)
-        : pin(pin), channel(channel), inverted(inverted), minimum(minimum), target(target) {}
+    Fan(uint8_t pin, uint8_t channel, bool inverted, uint8_t minimum, uint8_t target,
+        uint16_t frequencyHz = config::fanPwmHz)
+        : pin(pin), channel(channel), inverted(inverted), minimum(minimum), target(target),
+          frequencyHz(frequencyHz) {}
 };
 Fan radiator(config::fanPwm, 0, config::fanPwmInverted, config::radiatorMinimum, config::radiatorDefault);
-Fan enclosure(config::casePwm, 1, config::casePwmInverted, config::caseMinimum, config::caseDefault);
+// Arduino-ESP32 2.x assigns one LEDC timer to each pair of channels.
+Fan enclosure(config::casePwm, CWC_LEGACY ? 1 : 2, config::casePwmInverted, config::caseMinimum, config::caseDefault);
 
 Fan pumpDrive(config::pumpPwm, 4, config::pumpPwmInverted,
-              CWC_LEGACY ? config::legacyPumpMinimum : config::pumpMinimum, 100);
+              CWC_LEGACY ? config::legacyPumpMinimum : config::pumpMinimum, 100,
+              CWC_LEGACY ? config::fanPwmHz : 20000);
 enum class PumpMode : uint8_t { Relay, Mosfet, RelayMosfet };
 PumpMode pumpMode = PumpMode::Relay;
 bool pumpRelaySettling = false;
 uint32_t pumpRelayStarted = 0;
-constexpr uint16_t pumpTimingMaxMs = 10000;
-struct PumpTiming {
-    uint16_t boostMs = config::fanBoostMs;
-    uint16_t rampMs = config::fanRampMs;
-};
-PumpTiming pumpTiming, activePumpTiming;
+#if !CWC_LEGACY
+constexpr uint16_t startupTimingMaxMs = 10000;
+constexpr uint16_t pwmFrequencyMinHz = 100;
+
+uint16_t pwmFrequencyMaxHz(const Fan &drive) {
+    return &drive == &pumpDrive ? 30000 : 20000;
+}
+
+bool validStartupTiming(const StartupTiming &timing) {
+    return timing.boostMs <= startupTimingMaxMs && timing.rampMs <= startupTimingMaxMs;
+}
+
+const char *startupTimingKey(const Fan &drive) {
+    if (&drive == &radiator) return "radTiming";
+    if (&drive == &enclosure) return "caseTiming";
+    return "pumpTiming";
+}
+
+const char *pwmFrequencyKey(const Fan &drive) {
+    if (&drive == &radiator) return "radFreqHz";
+    if (&drive == &enclosure) return "caseFreqHz";
+    return "pumpFreqHz";
+}
+
+bool applyPwmFrequency(const Fan &drive, uint16_t frequency) {
+    return drive.ready && (emulation || ledcChangeFrequency(drive.channel, frequency, pwmBits) != 0);
+}
+#endif
 
 bool pumpUsesPwm() { return pumpMode != PumpMode::Relay; }
 const char *pumpModeName() {
@@ -160,16 +193,22 @@ void initFan(Fan &fan) {
     }
     gpio_set_level(static_cast<gpio_num_t>(fan.pin), fan.inverted);
     pinMode(fan.pin, OUTPUT);
-    fan.ready = ledcSetup(fan.channel, config::fanPwmHz, pwmBits) != 0;
+    fan.ready = ledcSetup(fan.channel, fan.frequencyHz, pwmBits) != 0;
     if (fan.ready) {
         ledcWrite(fan.channel, fan.inverted ? maxDuty : 0);
         ledcAttachPin(fan.pin, fan.channel);
     }
 }
 
-void setFan(Fan &fan, bool on, bool boost = true) {
+uint32_t startupHoldMs(const Fan &fan) {
+    return fan.activeTiming.boostMs + (&fan == &radiator ? config::relaySettleMs : 0);
+}
+
+void setFan(Fan &fan, bool on) {
     if (fan.on == on) return;
     if (on) {
+        if (&fan != &pumpDrive) fan.activeTiming = fan.timing;
+        const bool boost = startupHoldMs(fan) || fan.activeTiming.rampMs;
         writePwm(fan, fan.target && boost ? fan.maximum : fan.target);
         if (&fan == &radiator) setRelay(config::fanRelay, config::fanRelayActiveLow, true);
         fan.started = millis();
@@ -186,21 +225,21 @@ void setFanTarget(Fan &fan, uint8_t target) {
     fan.target = next;
 }
 
-void updateFan(Fan &fan, uint32_t now, uint32_t boostMs = config::fanBoostMs,
-               uint32_t rampMs = config::fanRampMs) {
+void updateFan(Fan &fan, uint32_t now) {
     if (!fan.on) return;
     if (!fan.target) {
         writePwm(fan, 0);
         return;
     }
     const uint32_t elapsed = now - fan.started;
-    const uint32_t hold = boostMs + (&fan == &radiator ? config::relaySettleMs : 0);
+    const uint32_t hold = startupHoldMs(fan);
     if (elapsed < hold) {
         writePwm(fan, fan.maximum);
         return;
     }
 
     const uint32_t rampElapsed = elapsed - hold;
+    const uint32_t rampMs = fan.activeTiming.rampMs;
     const uint8_t target = fan.target;
     if (!rampMs || rampElapsed >= rampMs) {
         writePwm(fan, target);
@@ -210,13 +249,13 @@ void updateFan(Fan &fan, uint32_t now, uint32_t boostMs = config::fanBoostMs,
 }
 
 void startPumpDrive() {
-    setFan(pumpDrive, true, activePumpTiming.boostMs || activePumpTiming.rampMs);
+    setFan(pumpDrive, true);
 }
 
 bool setPump(bool on) {
     if (on == pumpOn) return true;
     if (on && pumpUsesPwm() && !pumpDrive.ready) return false;
-    if (on) activePumpTiming = pumpTiming;
+    if (on) pumpDrive.activeTiming = pumpDrive.timing;
     if (!on) {
         pumpRelaySettling = false;
         setFan(pumpDrive, false);
@@ -241,7 +280,7 @@ void updatePump(uint32_t now) {
         startPumpDrive();
         return;
     }
-    updateFan(pumpDrive, now, activePumpTiming.boostMs, activePumpTiming.rampMs);
+    updateFan(pumpDrive, now);
 }
 
 #if CWC_LEGACY
@@ -455,8 +494,9 @@ uint32_t simulationSlots() {
     return storage.getUChar("simSlots", 0);
 }
 
-bool parseNumber(const String &value, unsigned maximum, uint8_t &result) {
-    if (value.isEmpty() || value.length() > 3) return false;
+template <typename Number>
+bool parseNumber(const String &value, unsigned maximum, Number &result, size_t maxDigits = 3) {
+    if (value.isEmpty() || value.length() > maxDigits) return false;
     unsigned number = 0;
     for (size_t i = 0; i < value.length(); ++i) {
         const char c = value[i];
@@ -566,29 +606,39 @@ const char *execute(const String &command) {
         return nullptr;
     }
 #if !CWC_LEGACY
-    if (command.startsWith("pumptime ")) {
-        if (!pumpUsesPwm() || !pumpDrive.ready) return "pwm";
+    const bool pumpFrequency = command.startsWith("pumpfreq ");
+    const bool radiatorFrequency = command.startsWith("fansfreq ");
+    if (pumpFrequency || radiatorFrequency || command.startsWith("casefreq ")) {
+        Fan &drive = pumpFrequency ? pumpDrive : (radiatorFrequency ? radiator : enclosure);
+        uint16_t frequency;
+        if (!parseNumber(command.substring(9), pwmFrequencyMaxHz(drive), frequency, 5) ||
+            frequency < pwmFrequencyMinHz) return pumpFrequency ? "pumpFrequency" : "pwmFrequency";
+        if (!drive.ready || (pumpFrequency && !pumpUsesPwm())) return "pwm";
+        if (pumpFrequency ? pumpOn : drive.on) return "pwmFrequencyRunning";
+        if (frequency == drive.frequencyHz) return nullptr;
+        if (!storageReady) return "storage";
+        if (!applyPwmFrequency(drive, frequency)) return "pwm";
+        if (storage.putUShort(pwmFrequencyKey(drive), frequency) != sizeof(frequency)) {
+            drive.ready = applyPwmFrequency(drive, drive.frequencyHz);
+            return "storage";
+        }
+        drive.frequencyHz = frequency;
+        return nullptr;
+    }
+    const bool pumpTiming = command.startsWith("pumptime ");
+    const bool radiatorTiming = command.startsWith("fanstime ");
+    if (pumpTiming || radiatorTiming || command.startsWith("casetime ")) {
+        Fan &drive = pumpTiming ? pumpDrive : (radiatorTiming ? radiator : enclosure);
+        if (!drive.ready || (pumpTiming && !pumpUsesPwm())) return "pwm";
         const int separator = command.indexOf(' ', 9);
-        if (separator < 0) return "pumpTime";
-        auto readMs = [](const String &value, uint16_t &out) {
-            if (value.isEmpty() || value.length() > 5) return false;
-            uint32_t ms = 0;
-            for (size_t i = 0; i < value.length(); ++i) {
-                const char ch = value[i];
-                if (ch < '0' || ch > '9') return false;
-                ms = ms * 10 + (ch - '0');
-            }
-            if (ms > pumpTimingMaxMs) return false;
-            out = ms;
-            return true;
-        };
-        PumpTiming next;
-        if (!readMs(command.substring(9, separator), next.boostMs) ||
-            !readMs(command.substring(separator + 1), next.rampMs)) return "pumpTime";
-        if (next.boostMs == pumpTiming.boostMs && next.rampMs == pumpTiming.rampMs) return nullptr;
+        if (separator < 0) return "startupTime";
+        StartupTiming next;
+        if (!parseNumber(command.substring(9, separator), startupTimingMaxMs, next.boostMs, 5) ||
+            !parseNumber(command.substring(separator + 1), startupTimingMaxMs, next.rampMs, 5)) return "startupTime";
+        if (next.boostMs == drive.timing.boostMs && next.rampMs == drive.timing.rampMs) return nullptr;
         const uint32_t timing = (uint32_t(next.boostMs) << 16) | next.rampMs;
-        if (!storageReady || storage.putUInt("pumpTiming", timing) != sizeof(timing)) return "storage";
-        pumpTiming = next;
+        if (!storageReady || storage.putUInt(startupTimingKey(drive), timing) != sizeof(timing)) return "storage";
+        drive.timing = next;
         return nullptr;
     }
     if (command.startsWith("pumprange ")) {
@@ -661,7 +711,7 @@ const char *execute(const String &command) {
 
 String statusJson() {
     String json;
-    json.reserve(420);
+    json.reserve(560);
     json = "{\"emulation\":";
     json += emulation ? "true" : "false";
     if (CWC_LEGACY) json += ",\"legacy\":true";
@@ -671,13 +721,22 @@ String statusJson() {
     json += String(",\"pumpMode\":\"") + pumpModeName() + "\"";
 #if !CWC_LEGACY
     json += ",\"oledRotation\":" + String(oledFrame.rotation);
+    json += ",\"pumpFrequencyHz\":" + String(pumpDrive.frequencyHz);
+    json += ",\"fansFrequencyHz\":" + String(radiator.frequencyHz);
+    json += ",\"fansBoostMs\":" + String(radiator.timing.boostMs);
+    json += ",\"fansRampMs\":" + String(radiator.timing.rampMs);
+    json += radiator.ready ? ",\"fansPwmReady\":true" : ",\"fansPwmReady\":false";
+    json += ",\"caseFrequencyHz\":" + String(enclosure.frequencyHz);
+    json += ",\"caseBoostMs\":" + String(enclosure.timing.boostMs);
+    json += ",\"caseRampMs\":" + String(enclosure.timing.rampMs);
+    json += enclosure.ready ? ",\"casePwmReady\":true" : ",\"casePwmReady\":false";
 #endif
     json += ",\"pumpPwm\":" + String(pumpDrive.target);
     json += ",\"pumpApplied\":" + String(pumpDrive.applied);
     json += ",\"pumpMinimum\":" + String(pumpDrive.minimum);
     json += ",\"pumpMaximum\":" + String(pumpDrive.maximum);
-    json += ",\"pumpBoostMs\":" + String(pumpTiming.boostMs);
-    json += ",\"pumpRampMs\":" + String(pumpTiming.rampMs);
+    json += ",\"pumpBoostMs\":" + String(pumpDrive.timing.boostMs);
+    json += ",\"pumpRampMs\":" + String(pumpDrive.timing.rampMs);
     json += pumpDrive.ready ? ",\"pumpPwmReady\":true" : ",\"pumpPwmReady\":false";
     json += ",\"fans\":";
     json += radiator.on ? "true" : "false";
@@ -778,6 +837,19 @@ void setup() {
 #endif
 #if !CWC_LEGACY
     if (storageReady) {
+        for (Fan *drive : {&radiator, &enclosure, &pumpDrive}) {
+            const uint16_t frequency = storage.getUShort(pwmFrequencyKey(*drive), drive->frequencyHz);
+            if (frequency != drive->frequencyHz && frequency >= pwmFrequencyMinHz &&
+                frequency <= pwmFrequencyMaxHz(*drive) && applyPwmFrequency(*drive, frequency)) {
+                drive->frequencyHz = frequency;
+            }
+            const uint32_t fallback = (uint32_t(drive->timing.boostMs) << 16) | drive->timing.rampMs;
+            const uint32_t saved = storage.getUInt(startupTimingKey(*drive), fallback);
+            StartupTiming timing;
+            timing.boostMs = saved >> 16;
+            timing.rampMs = saved & 0xFFFF;
+            if (validStartupTiming(timing)) drive->timing = timing;
+        }
         for (Fan *fan : {&radiator, &enclosure}) {
             const uint16_t fallback = (uint16_t(fan->minimum) << 8) | fan->maximum;
             const uint16_t range = storage.getUShort(fan == &radiator ? "radRange" : "caseRange", fallback);
@@ -805,13 +877,6 @@ void setup() {
             pumpDrive.target = target;
         }
 #if !CWC_LEGACY
-        const uint32_t fallbackTiming = (uint32_t(pumpTiming.boostMs) << 16) | pumpTiming.rampMs;
-        const uint32_t timing = storage.getUInt("pumpTiming", fallbackTiming);
-        const uint16_t boostMs = timing >> 16, rampMs = timing & 0xFFFF;
-        if (boostMs <= pumpTimingMaxMs && rampMs <= pumpTimingMaxMs) {
-            pumpTiming.boostMs = boostMs;
-            pumpTiming.rampMs = rampMs;
-        }
         const uint32_t range = storage.getUInt("pumpRangeCfg", 0);
         const uint8_t savedMin = (range >> 16) & 0xFF;
         const uint8_t savedMax = (range >> 8) & 0xFF;
