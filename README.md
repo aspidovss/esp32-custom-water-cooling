@@ -1,4 +1,4 @@
-# ESP32 Custom Water Cooling · Standard 1.8.0
+# ESP32 Custom Water Cooling · Standard 1.8.1
 
 [Русская версия](README.ru.md) · [Wiring diagram](wiring.svg) · [Relay connections](wiring-relay.svg) · [Enclosure models](STL/)
 
@@ -27,7 +27,7 @@ For the Mk1 profile, see the [Legacy installation guide](README-Legacy.md) and [
 - Learns and replays 21 infrared remote buttons for lighting.
 - Provides a local web interface, Wi-Fi setup, firmware updates, an OLED display and a rotary encoder.
 
-> **Flow is simulated.** The controller reports normal flow whenever the pump is commanded on. It cannot detect a stalled pump, a blockage or a leak. Fan percentages represent PWM duty, not measured RPM. Verify circulation independently before applying a heat load.
+> **Flow is unmeasured.** Standard 1.8.1 adds **Pump → Simulate confirmed circulation over BLE**. Enabled by default for compatibility, it reports simulated circulation while the pump is commanded on. Disable it to return “unmeasured” to BLE clients. The controller cannot detect a stalled pump, a blockage or a leak. Verify circulation independently before applying a heat load.
 
 ## Bluetooth key and reset menu · 1.5.2
 
@@ -39,7 +39,7 @@ Choose **Reset settings** in the menu to open the factory reset section. The res
 
 On **Cooling controls**, open the **PWM range** block in **Radiator fans** or **Enclosure fan** to set Min and Max for that channel. Enter an integer Min from 0 to 100% and Max from 1 to 100%. A target of 0% leaves PWM at zero even when the channel is enabled. Equal values give a fixed speed whenever the fan is on. The defaults are 50–100% for the radiator and 40–100% for the enclosure. The firmware saves both limits and clamps the current target to the new range. The maximum applies during startup and OTA. Verify each fan starts reliably at the configured maximum and remains stable at the configured minimum. [OUWCC range protocol](OUWCC-1.2.md#fan-pwm-ranges-in-standard-150).
 
-## Pump control · 1.8.0
+## Pump control · 1.8.1
 
 The pump in either MOSFET mode, the radiator fans, and the enclosure fan each have independent **Startup timing** settings. Use the sliders or enter the time at maximum duty and the ramp-down time directly, from 0 to 10,000 ms each. The defaults are 2,000 ms and 1,500 ms. A zero value skips that stage. Settings persist and apply on the next start. The radiator and relay-plus-MOSFET pump retain a separate 50 ms relay settling delay.
 
@@ -55,7 +55,7 @@ On the main web page, turn the pump off and choose **Relay**, **MOSFET PWM** or 
 
 For **Relay + MOSFET PWM**, connect GPIO25 to relay IN1 and GPIO16 to MOSFET PWM/TRIG. Route PSU +12 V through relay COM and NO to MOSFET DC+. Connect PSU negative to MOSFET DC−, share the signal ground and wire the pump to OUT+ and OUT−. Select the combined mode only after wiring this series path. On start, the firmware closes the relay and waits 50 ms before enabling PWM. On stop, it zeros PWM and opens the relay.
 
-The pump starts at the configured maximum for two seconds by default and ramps to the target over 1.5 seconds. The default range is 60–100%, with an initial target of 100%. At a 12 V supply, 60% duty corresponds to an average of about 7.2 V for ideal PWM. Set Min and Max in the Pump section. The web interface accepts 1–100% and the firmware clamps the target to the selected range. Existing saved settings are retained. Confirm that your pump supports PWM on its power input and verify stable circulation before lowering the setting. The displayed value is PWM duty and the BLE flow status is simulated. The mode, range and target survive restarts. [OUWCC pump status protocol](OUWCC-1.2.md#pump-status-in-standard-140). Web, BLE and encoder on/off controls all use the selected output.
+The pump starts at the configured maximum for two seconds by default and ramps to the target over 1.5 seconds. The default range is 60–100%, with an initial target of 100%. At a 12 V supply, 60% duty corresponds to an average of about 7.2 V for ideal PWM. Set Min and Max in the Pump section. The web interface accepts 1–100% and the firmware clamps the target to the selected range. Existing saved settings are retained. Confirm that your pump supports PWM on its power input and verify stable circulation before lowering the setting. The displayed value is PWM duty and physical flow is unmeasured. The mode, range and target survive restarts. [OUWCC pump status protocol](OUWCC-1.2.md#pump-status-in-standard-140). Web, BLE and encoder on/off controls all use the selected output.
 
 ## Web interface · 1.3.0
 
@@ -83,7 +83,7 @@ python .\cwc_wifi.py
 
 Add --client-only to disable the access point after a successful connection. The [OUWCC developer guide](OUWCC-1.2.md) describes Windows rediscovery and the encrypted provisioning protocol.
 
-## Install Standard 1.8.0
+## Install Standard 1.8.1
 
 | Build | First installation | Web update |
 |---|---|---|
@@ -104,7 +104,7 @@ Set-Location esp32-custom-water-cooling
 $pio = "$env:USERPROFILE\.platformio\penv\Scripts\pio.exe"
 ```
 
-**Upgrading from CWC 1.0 with a single application partition?** Migrate to Standard 1.8.0 over USB first. The migration script backs up the old flash and moves the access key and IR records to the new storage location. Use the PlatformIO Python environment from the project root and replace `COM3` with your port. Skip this step on a blank board or a board already using the dual-slot layout.
+**Upgrading from CWC 1.0 with a single application partition?** Migrate to Standard 1.8.1 over USB first. The migration script backs up the old flash and moves the access key and IR records to the new storage location. Use the PlatformIO Python environment from the project root and replace `COM3` with your port. Skip this step on a blank board or a board already using the dual-slot layout.
 
 ```powershell
 & "$env:USERPROFILE\.platformio\penv\Scripts\python.exe" .\migrate_usb.py COM3 hardware

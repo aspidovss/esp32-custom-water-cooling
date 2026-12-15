@@ -85,8 +85,12 @@ void notifyCwc(uint8_t *bytes, size_t size) {
     tx->notify();
 }
 void fillPumpStatus(uint8_t (&packet)[8]) {
-    const uint8_t flags = (pumpUsesPwm() ? 1 : 0) | (pumpOn ? 2 : 0) | (pumpDrive.ready ? 4 : 0)
+    uint8_t flags = (pumpUsesPwm() ? 1 : 0) | (pumpOn ? 2 : 0) | (pumpDrive.ready ? 4 : 0)
         | (pumpMode == PumpMode::RelayMosfet ? 8 : 0);
+#if !CWC_LEGACY
+    flags |= 0x10;  // No physical flow measurement.
+    if (simulateFlow) flags |= 0x20;
+#endif
     const uint8_t applied = pumpUsesPwm() ? pumpDrive.applied : (pumpOn ? 100 : 0);
     const uint8_t state[] = {0xfe, 0x4b, flags, pumpDrive.minimum, pumpDrive.maximum, pumpDrive.target, applied, 0xef};
     memcpy(packet, state, sizeof(state));
@@ -195,7 +199,8 @@ void processPacket(Packet &packet) {
         }
         case 0x1c: if (!setPump(en)) return reply(0x7f, cmd, 3); break;
         case 0x31: case 0x32: {
-            uint8_t meter[] = {0xfe, cmd, 0, uint8_t(pumpOn ? 2 : 0), 0xef};
+            const uint8_t flow = simulateFlow ? (pumpOn ? 2 : 0) : 0xff;
+            uint8_t meter[] = {0xfe, cmd, 0, flow, 0xef};
             return notifyCwc(meter, sizeof(meter));
         }
         case 0x41: {
@@ -215,7 +220,7 @@ void processPacket(Packet &packet) {
             sendNetwork();
             return;
         case 0x47: sendNetwork(); return;
-        case 0x48: reply(cmd, 1, 1, 8, 0, 255); return;
+        case 0x48: reply(cmd, 1, 1, 8, 1, 255); return;
         case 0x49: {
             const size_t n=strlen(network.ssid);
             for (size_t i=0;i==0 || i<n;i+=16) {

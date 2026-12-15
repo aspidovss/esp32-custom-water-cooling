@@ -15,7 +15,7 @@ input{vertical-align:middle;max-width:50vw}button:disabled{opacity:.5}#notice{mi
 #ir{min-height:1.5em}
 nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:.95rem;margin-bottom:1.1rem}nav a{color:#096666;text-decoration:underline;text-underline-offset:3px}nav a:first-child{margin-right:auto}nav .languages{display:flex;gap:0;border:1px solid #096666;border-radius:8px;overflow:hidden}nav .languages button{margin:0;border:0;border-radius:0;padding:6px 11px;background:white;color:#096666;cursor:pointer}nav button[aria-pressed=true]{color:white;background:#096666}
 </style></head>
-<body><main><nav><a href="/settings">[[Settings & updates · CWC 1.8.0||Настройки Wi-Fi и обновление · CWC 1.8.0]]</a><a href="/settings#reset-settings">[[Reset settings||Сброс настроек]]</a><a href="https://github.com/aspidovss/esp32-custom-water-cooling" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
+<body><main><nav><a href="/settings">[[Settings & updates · CWC 1.8.1||Настройки Wi-Fi и обновление · CWC 1.8.1]]</a><a href="/settings#reset-settings">[[Reset settings||Сброс настроек]]</a><a href="https://github.com/aspidovss/esp32-custom-water-cooling" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
 <div class="languages" role="group" aria-label="[[Language||Язык]]"><button lang="en" aria-pressed="[[true||false]]" onclick="changeLanguage('en')">EN</button><button lang="ru" aria-pressed="[[false||true]]" onclick="changeLanguage('ru')">RU</button></div></nav>
 <h1>[[Cooling controller||Контроллер охлаждения]]</h1>
 <p id="mode" role="status">[[Connecting…||Подключение…]]</p>
@@ -26,6 +26,8 @@ nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:.95rem;mar
 <p id="bleKeyStatus" role="status"></p></section>
 <section><h2>[[Pump||Помпа]]</h2><p id="pump">[[Connecting…||Подключение…]]</p>
 <button data-command="pump on">[[Turn on||Включить]]</button><button data-command="pump off">[[Turn off||Выключить]]</button>
+<p><label><input id="simulateFlow" type="checkbox" disabled> [[Simulate confirmed circulation over BLE||Имитировать «Циркуляция подтверждена» по BLE]]</label></p>
+<small id="flowStatus" role="status">[[Flow is not measured.||Поток не измеряется.]]</small>
 <p><label>[[Pump control||Режим управления помпой]] <select id="pumpMode">
 <option value="relay">[[Relay||Реле]]</option>
 <option value="mosfet">MOSFET PWM</option>
@@ -214,6 +216,11 @@ function render(state) {
   if (state.legacy) byId('mode').textContent += ' [[· Legacy Mk1 · open BLE||· Legacy Mk1 · BLE без ключа]]';
   byId('mode').textContent += state.bleConnected ? ' [[· BLE connected||· BLE подключено]]' : ' [[· Waiting for a BLE client||· ожидание подключения BLE]]';
   byId('pump').textContent = state.pump ? '[[On||Включена]]' : '[[Off||Выключена]]';
+  byId('simulateFlow').checked = state.simulateFlow;
+  byId('simulateFlow').disabled = false;
+  byId('flowStatus').textContent = state.simulateFlow && state.pump
+    ? '[[Flow is not measured. BLE reports simulated circulation.||Поток не измеряется. По BLE передаётся имитация циркуляции.]]'
+    : '[[Flow is not measured.||Поток не измеряется.]]';
   byId('pumpMode').value = state.pumpMode;
   byId('pumpMode').disabled = state.pump;
   for (const option of byId('pumpMode').options) {
@@ -347,6 +354,11 @@ function bindSlider(input, output, apply, command) {
     request(command + ' ' + byId(input).value);
   };
 }
+byId('simulateFlow').onchange = event => {
+  const enabled = event.target.checked;
+  event.target.checked = !enabled;
+  request('flow simulation ' + (enabled ? 'on' : 'off'));
+};
 byId('pumpMode').onchange = () => {
   editing.delete('pumpPwm');
   editing.delete('pumpFrequencyHz');

@@ -1,6 +1,27 @@
-# OUWCC developer guide · CWC 1.2.0
+# OUWCC developer guide · CWC Standard 1.8.1
 
 This guide covers Windows rediscovery, BLE session recovery and encrypted Wi-Fi provisioning. It supplements the [CWC protocol reference](CWC1.0.md). All documentation was generated with AI. The controller protocol was developed using information obtained by reverse engineering the original firmware.
+
+## Standard 1.8.0 integration checklist
+
+1. After each successful login, send `FE 48 00 00 00 00 00 EF`. Standard 1.8.0 replies `FE 48 01 01 08 00 FF EF` (protocol 1, firmware 1.8.0, capabilities 0xFF). Keep the existing 1.7.0 gate for pump PWM writes.
+2. Query `0x4C` for fan limits, `0x43` for fan targets and applied duty, and `0x4B` for pump mode, limits and duty. Accept notifications in any order. Refresh the sliders and curve limits on range changes without sending a write back.
+3. Link the client to the controller root (`http://<IPv4>/`, address from `0x47`) for **Cooling controls**. Each output has its own frequency and startup settings. Fan limits are now in the corresponding fan section. Frequency changes require that output to be off. Pump PWM settings require a MOSFET mode.
+4. Treat frequency and startup durations as web-only settings. BLE exposes no per-channel frequency or timing command. The last two payload bytes in `0x42` still report the compiled defaults (20 and 15 in 100 ms units), even after edits. Use telemetry to show applied duty during startup. Keep the requested target separate.
+
+| Output | Frequency range | Default | Target / applied duty in reply (zero-based bytes) |
+|---|---|---|---|
+| Radiator fans | 100–20,000 Hz | 1,000 Hz | `0x43` bytes 3 / 4 |
+| Enclosure fan | 100–20,000 Hz | 1,000 Hz | `0x43` bytes 5 / 6 |
+| PWM pump | 100–30,000 Hz | 20,000 Hz | `0x4B` bytes 5 / 6 |
+
+Each channel saves its own hold and ramp-down times (0–10,000 ms each, defaults 2,000 and 1,500 ms). Changes apply on the next start. Allow 50 ms for relay settling on the radiator and combined pump outputs. Saved frequencies survive upgrades.
+
+### Acceptance checks
+
+- Set radiator limits to 20–80% and enclosure limits to 0–100%. Expect `FE 4C 01 14 50 00 64 EF`. Send `FE 1B 01 3C 00 00 00 EF` and check that byte 3 of `0x43` is 60 decimal. Verify both ranges again after reconnecting.
+- Set one channel to 5,000 ms hold and 10,000 ms ramp. Start it with a nonzero target below maximum. Verify applied duty approaches the target while the target stays fixed. Check that the other channels retain their own timings.
+- In relay-only pump mode, hide PWM controls. In either ready MOSFET mode, verify that `0x4D` changes the target independently of `0x1C` power control.
 
 ## Reproduce the Windows issue before changing the client
 
@@ -80,6 +101,8 @@ FE 4B flags min max target applied EF
 | bit 1 (0x02) | The pump is commanded on |
 | bit 2 (0x04) | The PWM output is ready |
 | bit 3 (0x08) | Combined relay and MOSFET mode, introduced in Standard 1.6.0 |
+| bit 4 (0x10) | Flow is unmeasured, always set on sensorless Standard 1.8.1 |
+| bit 5 (0x20) | Compatibility flow simulation enabled, Standard 1.8.1+ |
 
 Decode bit 3 first for **Relay + MOSFET**, then bit 0 for **MOSFET PWM**, otherwise display **Relay**. Both PWM modes set bit 0 for client compatibility. In relay mode, display the switch and on/off status. The applied field is 0 or 100 in that mode. In either PWM mode, display the reported Min–Max range, target and applied duty. The 1.6.0 initial limits are 60–100%. User settings supersede these defaults. Percentages describe PWM duty. The firmware does not report RPM or measured voltage.
 
@@ -89,7 +112,17 @@ Do not require a separate relay command from OUWCC. In combined mode 0x1C still 
 
 Enable the manual PWM slider only when command 0x48 reports firmware 1.7.0 or later and 0x4B confirms a ready PWM mode. Keep 0x1C as the independent power control. For automatic operation, store a separate pump PWM curve in the OUWCC temperature profile. Interpolate its PWM points, clamp the result to the pump range and use the existing pump timers and idle thresholds for power. Keep the existing on/off graph in relay mode. During a thermal override, turn the pump on and request the configured maximum.
 
-The flow reply FE 32 00 02 EF is simulated while the pump is commanded on. FE 32 00 00 EF is expected when it is off. Neither value can confirm actual circulation. Do not use the reported value as a physical flow interlock.
+### Sensorless flow reporting in Standard 1.8.1
+
+The version response is `FE 48 01 01 08 01 FF EF`. Read `0x4B` after login and process its notifications when the checkbox changes. Decode flags by mask. Show pump power from bit 1 separately from **Flow unmeasured** (bit 4). When bit 5 is set, label compatibility values as simulated. On earlier CWC firmware treat flow as simulated even when bits 4 and 5 are clear. Never infer measured circulation from missing flags, commanded power or PWM.
+
+| Simulation | Pump command | Reply to 0x32 | Display |
+|---|---|---|---|
+| Off | Either | FE 32 00 FF EF | Flow unmeasured |
+| On | Off | FE 32 00 00 EF | Pump off, flow unmeasured |
+| On | On | FE 32 00 02 EF | Simulated circulation, flow unmeasured |
+
+Query 0x31 uses the same values. Treat 0xFF as unavailable. Exclude all three sensorless values from physical flow protection logic. The checkbox in **Cooling controls → Pump** defaults to on for compatibility and persists across reboots. Changing it leaves the pump command untouched.
 
 ### Acceptance checks
 
@@ -105,4 +138,4 @@ For the read-only pump PWM status extension in CWC Legacy 1.4.0, see the [Legacy
 
 Bit 7 (0x80) in the capabilities response 0x48 advertises independent fan limits. After login and capability discovery, send FE 4C 00 00 00 00 00 EF. The reply is FE 4C 01 radiatorMin radiatorMax caseMin caseMax EF. The firmware also notifies 0x4C when either range changes. Firmware 1.5.1 and later accepts min 0–100 and max 1–100, with min at most max. Earlier 1.5.0 used min 1–100. A target of 0% leaves PWM at zero, even when the channel is enabled. No new BLE writes are needed. Save limits with the web settings.
 
-Keep the existing 0x42 query and layout. Its minima now reflect the saved values. For older firmware the client can use the minima from 0x42 and assume maxima of 100. Display the reported min and max on the manual slider. Its API can continue accepting a relative 0–100 value by converting the displayed duty to a relative position. Automatic curves continue mapping 0–100 into the reported range. For equal limits use a fixed result. Off remains an explicit command. The controller clamps fan PWM targets regardless of which client sent them.
+Keep the existing 0x42 query and layout. Its minima now reflect the saved values. For older firmware the client can use the minima from 0x42 and assume maxima of 100. Display the reported min and max on the manual slider. Use absolute duty percentages for sliders, curves and BLE writes. Clamp each enabled target once to the reported limits. For a 20–80% range, 60% sends decimal 60 (0x3C). Equal limits give a fixed duty. Send en=0 for power off. With a zero minimum, en=1 and duty 0 leave the channel enabled at zero PWM.

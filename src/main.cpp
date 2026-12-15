@@ -27,7 +27,7 @@
 #if CWC_LEGACY
 #define CWC_VERSION "1.4.0-legacy"
 #else
-#define CWC_VERSION "1.8.0"
+#define CWC_VERSION "1.8.1"
 #include <mbedtls/base64.h>
 #include <mbedtls/pkcs5.h>
 #endif
@@ -60,6 +60,9 @@ bool storageReady = false;
 std::atomic<uint32_t> connection{0};
 std::atomic<bool> uploadLocked{false};
 bool pumpOn = false;
+#if !CWC_LEGACY
+bool simulateFlow = true;
+#endif
 struct StartupTiming {
     uint16_t boostMs = config::fanBoostMs;
     uint16_t rampMs = config::fanRampMs;
@@ -542,6 +545,13 @@ const char *parseIrSend(const String &args) {
 // Both interfaces use the same commands and update the same outputs.
 const char *execute(const String &command) {
 #if !CWC_LEGACY
+    if (command == "flow simulation on" || command == "flow simulation off") {
+        const bool enabled = command.endsWith(" on");
+        if (simulateFlow == enabled) return nullptr;
+        if (!storageReady || storage.putBool("simulateFlow", enabled) != 1) return "storage";
+        simulateFlow = enabled;
+        return nullptr;
+    }
     if (command.startsWith("oledrotate ")) {
         const String value = command.substring(11);
         uint8_t layout;
@@ -721,6 +731,8 @@ String statusJson() {
     json += String(",\"pumpMode\":\"") + pumpModeName() + "\"";
 #if !CWC_LEGACY
     json += ",\"oledRotation\":" + String(oledFrame.rotation);
+    json += ",\"flowMeasured\":false";
+    json += simulateFlow ? ",\"simulateFlow\":true" : ",\"simulateFlow\":false";
     json += ",\"pumpFrequencyHz\":" + String(pumpDrive.frequencyHz);
     json += ",\"fansFrequencyHz\":" + String(radiator.frequencyHz);
     json += ",\"fansBoostMs\":" + String(radiator.timing.boostMs);
@@ -867,6 +879,7 @@ void setup() {
         pumpMode = oldMode;
 #if !CWC_LEGACY
         const uint8_t mode = storage.getUChar("pumpMode", uint8_t(oldMode));
+        simulateFlow = storage.getBool("simulateFlow", true);
         if (mode <= uint8_t(PumpMode::RelayMosfet)) pumpMode = PumpMode(mode);
 #endif
         const uint16_t settings = storage.getUShort("pumpPwmCfg", (uint16_t(pumpDrive.minimum) << 8) | pumpDrive.target);
