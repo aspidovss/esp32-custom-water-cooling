@@ -1,0 +1,137 @@
+<!doctype html><html lang="[[en||ru]]"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Debug · CWC</title>
+<style>
+body{color-scheme:light dark;font:16px/1.5 system-ui;background:Canvas;color:CanvasText;max-width:38rem;margin:2rem auto;padding:0 1rem}
+#readings div{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+a{color:inherit}#readings div{border-bottom:1px solid #8886;padding:.65rem 0}b{font-variant-numeric:tabular-nums}
+p{padding:1rem;background:#12ad991c;border-left:4px solid #12ad99}p.warn{background:#e792191c;border-color:#e79219}
+form{display:flex;flex-wrap:wrap;align-items:center;gap:12px}select,input,button{padding:.55rem;font:inherit;border:1px solid #888;border-radius:6px}button{background:#08776b;color:white;cursor:pointer}output{display:block;min-height:1.6em}
+{{style}}
+</style>
+{{nav:debug}}
+<h1>Debug</h1>
+<section><h2>DHT11 · RMT</h2>
+<form id="config">
+<label>DATA <select name="pin"><option value="14">D14/S</option><option value="17">D17/S</option></select></label>
+<label>[[Start pulse (ms)||Старт (мс)]] <input name="ms" type="number" required min="18" max="40" step="1"></label>
+<button disabled>[[Save||Сохранить]]</button>
+</form>
+<output id="saved"></output>
+<small>[[Self-test runs with each reading. Pull-up status shows configuration only.||Самотест при каждом опросе. Статус подтяжки показывает только настройку.]]</small>
+<p id="state" role="status">…</p>
+<div id="readings"></div>
+<small>[[Counters since boot · One reading every 2 seconds||Счётчики с момента запуска · Опрос раз в 2 секунды]]</small>
+</section>
+<section>
+<h2>[[GPIO assignments||Назначение GPIO]]</h2>
+<small>[[Saved assignments take effect on restart. Power off before rewiring.||Сохранённые назначения вступят в силу после перезапуска. Перед изменением проводки отключите питание.]]</small>
+<form id="pins">
+<div id="pinGrid"></div>
+<button class="primary" disabled>[[Save assignments||Сохранить назначения]]</button>
+<button type="button" id="defaults" disabled>[[Load defaults||Подставить заводские]]</button>
+<button type="button" id="current" disabled>[[Use active||Подставить текущие]]</button>
+</form>
+<output id="pinStatus" role="status"></output>
+</section>
+<script>
+function changeLanguage(lang){
+ document.cookie='cwc_lang='+lang+'; Path=/; Max-Age=31536000; SameSite=Lax';
+ location.reload();
+}
+
+const roles=['[[Pump relay||Реле помпы]]','[[Pump PWM||ШИМ помпы]]','[[Radiator relay||Реле радиатора]]','[[Radiator PWM||ШИМ радиатора]]','[[Enclosure PWM||ШИМ корпуса]]','DHT11 · DATA','[[IR receiver||ИК-приёмник]]','[[IR transmitter||ИК-передатчик]]','OLED · SDA','OLED · SCL','[[Encoder A||Энкодер A]]','[[Encoder B||Энкодер B]]','[[Encoder button||Кнопка энкодера]]'];
+const pinsForm=document.querySelector('#pins'),grid=document.querySelector('#pinGrid'),note=document.querySelector('#pinStatus');
+const fields=()=>Array.from(grid.querySelectorAll('select'));
+const assignments=()=>fields().map(s=>Number(s.value));
+let mapData,dirty=false;
+function validatePins(){
+ const list=assignments();
+ const bad=list.some((n,i)=>list.indexOf(n)!==i);
+ fields().forEach(s=>s.setAttribute('aria-invalid',list.filter(n=>n===Number(s.value)).length>1));
+ dirty=list.join()!==mapData.saved.join();
+ pinsForm.querySelector('button').disabled=bad||!dirty;
+ note.textContent=bad?'[[Choose a different GPIO for each signal.||Каждому сигналу нужен отдельный GPIO.]]':dirty?'[[Unsaved changes||Изменения не сохранены]]':list.join()!==mapData.active.join()?'[[Saved · Restart required||Сохранено · Нужен перезапуск]]':'[[Saved assignments are active||Сохранённые назначения активны]]';
+ return !bad;
+}
+function fill(values){fields().forEach((el,i)=>el.value=values[i]);validatePins()}
+async function loadPins(){
+ const r=await fetch('/api/pins',{cache:'no-store'});
+ if(!r.ok)throw Error();
+ const data=await r.json();
+ if(data.active.length!==roles.length)throw Error();
+ mapData=data;
+ grid.replaceChildren();
+ roles.forEach((role,i)=>{
+  const label=document.createElement('label'),hint=document.createElement('small'),select=document.createElement('select');
+  hint.textContent='[[Active||Сейчас]] · D'+data.active[i];
+  select.name='p'+i;
+  data.choices.forEach(n=>select.add(new Option('D'+n,n)));
+  label.append(role,hint,select);grid.append(label);
+ });
+ pinsForm.querySelectorAll('button').forEach(b=>b.disabled=false);
+ fill(data.saved);
+ const sensor=form.elements.pin;
+ sensor.replaceChildren();
+ const pending=data.active.join()!==data.saved.join();
+ data.choices.filter(n=>n===data.active[5]||(!pending&&!data.active.includes(n))).forEach(n=>sensor.add(new Option('D'+n+'/S',n)));
+ sensor.value=data.active[5];
+}
+pinsForm.onchange=validatePins;
+document.querySelector('#defaults').onclick=()=>fill(mapData.defaults);
+document.querySelector('#current').onclick=()=>fill(mapData.active);
+pinsForm.onsubmit=async e=>{
+ e.preventDefault();
+ if(!validatePins()||!dirty)return;
+ try{
+  const r=await fetch('/api/pins',{method:'POST',headers:{'X-Controller-Command':'1'},body:new URLSearchParams(new FormData(pinsForm))});
+  if(!r.ok)throw Error();
+  await loadPins();
+ }catch{note.textContent='[[Save not confirmed. Reload to check.||Сохранение не подтверждено. Обновите страницу для проверки.]]'}
+};
+
+const form=document.querySelector('#config'),saved=document.querySelector('#saved');
+let initialized=false;
+form.onsubmit=async e=>{
+ e.preventDefault();
+ if(dirty){saved.textContent='[[Finish GPIO edits first||Сначала завершите настройку GPIO]]';return}
+ const button=form.querySelector('button');
+ button.disabled=true;
+ saved.textContent='…';
+ try{
+  const r=await fetch('/api/debug',{method:'POST',headers:{'X-Controller-Command':'1'},body:new URLSearchParams(new FormData(form)),signal:AbortSignal.timeout(6000)});
+  if(!r.ok)throw Error();
+  await loadPins();
+  saved.textContent='[[Saved||Сохранено]]';
+ }catch{saved.textContent='[[Save not confirmed. Reload to check.||Сохранение не подтверждено. Обновите страницу для проверки.]]'}
+ finally{button.disabled=false}
+};
+form.oninput=()=>saved.textContent='';
+const level=v=>v<0?'—':v?'HIGH':'LOW';
+const labels=['GPIO','[[Start pulse||Стартовый импульс]]','[[Internal pull-up||Внутренняя подтяжка]]','[[Start · expected LOW||Старт · ожидается LOW]]','[[After reading · expected HIGH||После опроса · ожидается HIGH]]','[[Response delay||Задержка ответа]]','[[Bits received||Принято бит]]','[[DATA before request||DATA до запроса]]','[[Sensor handshake||Ответ датчика]]','[[Temperature||Температура]]','[[Humidity||Влажность]]','[[Successful readings||Успешные чтения]]','[[Failed readings||Ошибки чтения]]','[[Timeouts||Таймауты]]','[[Checksum failures||Ошибки контрольной суммы]]'];
+const messages={
+driver:'[[RMT capture unavailable||Ошибка запуска RMT]]',drive_failed:'[[Cannot pull DATA low||Не удалось опустить DATA до LOW]]',
+waiting:'[[Waiting for first sample||Ожидание первого опроса]]',emulation:'[[Emulation · Sensor disabled||Эмуляция · Датчик отключён]]',
+ok:'[[Valid reading||Данные получены]]',line_low:'[[DATA held low before request||DATA на низком уровне до запроса]]',
+no_response:'[[No response · Check DATA and power||Нет ответа · Проверьте DATA и питание]]',
+handshake:'[[Incomplete start pulse||Неполный стартовый импульс]]',data_timeout:'[[Timeout reading 40 bits||Таймаут при чтении 40 бит]]',
+checksum:'[[Invalid checksum||Неверная контрольная сумма]]',range:'[[Invalid sensor values||Недопустимые показания]]'};
+const box=document.querySelector('#readings'),stateBox=document.querySelector('#state');
+async function refresh(){
+try{
+ const r=await fetch('/api/debug',{cache:'no-store',signal:AbortSignal.timeout(5000)});
+ if(!r.ok)throw Error();
+ const d=await r.json();
+ if(!initialized){
+  await loadPins();
+  form.elements.pin.value=d.pin; form.elements.ms.value=d.startMs;
+  form.querySelector('button').disabled=false; initialized=true;
+ }
+ const values=['D'+d.pin,d.startMs+' [[ms||мс]]',d.pullUp<0?'—':d.pullUp?'[[Enabled||Включена]]':'[[Error||Ошибка]]',level(d.lowPhase),level(d.released),d.replyUs<0?'—':d.replyUs+' [[µs||мкс]]',d.bits+' / 40',d.idle<0?'—':d.idle?'HIGH':'LOW',d.idle<0?'—':d.response?'[[Yes||Да]]':'[[No||Нет]]',d.temperature==null?'—':d.temperature+' °C',d.humidity==null?'—':d.humidity+' %',d.ok,d.failed,d.timeouts,d.checksums];
+ stateBox.textContent=messages[d.result]||d.result;
+ stateBox.className=d.failed && d.result!=='ok'?'warn':'';
+ box.replaceChildren(...labels.map((label,i)=>{const row=document.createElement('div'),b=document.createElement('b');b.textContent=values[i];row.append(label,b);return row}));
+}catch{box.replaceChildren();stateBox.className='warn';stateBox.textContent='[[Cannot read diagnostics||Не удалось загрузить диагностику]]'}
+setTimeout(refresh,2000)
+}
+refresh()
+</script></html>

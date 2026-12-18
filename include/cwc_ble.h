@@ -150,7 +150,7 @@ void publish(bool force) {
     static uint32_t lastMask = UINT32_MAX;
     uint8_t flags = 1 | (pumpOn << 1) | (radiator.on << 2) | (enclosure.on << 3)
         | (irTx.active << 4) | (bool(learningSlot) << 5) | (emulation << 6);
-    uint8_t state[] = {0xfe, 0x43, flags, radiator.target, radiator.applied,
+    uint8_t state[] = {0xfe, 0x43, flags, uint8_t(radiatorUsesPwm()?radiator.target:radiatorDuty()), radiatorDuty(),
                        enclosure.target, enclosure.applied, 0xef};
     if (force || memcmp(previous, state, sizeof(state))) {
         notifyCwc(state, sizeof(state));
@@ -206,13 +206,13 @@ void processPacket(Packet &packet) {
         case 0x1b: case 0x40: {
             if (cmd == 0x40 && caseMode == CaseMode::Sensor) return reply(0x7f, cmd, 8);
             Fan &fan = cmd==0x1b ? radiator : enclosure;
-            if (en && !fan.ready) return reply(0x7f, cmd, 3);
+            if (en && !fan.ready && !relayOnly(fan)) return reply(0x7f, cmd, 3);
             if (a>100) return reply(0x7f, cmd, 2);
             if (cmd == 0x40) {
                 requestEnclosure(en, en ? a : caseRequestPwm);
                 break;
             }
-            if (en) setFanTarget(fan, a);
+            if (en && !relayOnly(fan)) setFanTarget(fan, a);
             setFan(fan, en);
             break;
         }
@@ -239,7 +239,8 @@ void processPacket(Packet &packet) {
             sendNetwork();
             return;
         case 0x47: sendNetwork(); return;
-        case 0x48: reply(cmd, 1, 1, 9, 0, 255); return;
+        case 0x48: reply(cmd, 1, 2, 0, 0, 255); return;
+        case 0x4f: reply(cmd, 1, uint8_t(radiatorMode), radiatorUsesRelay(), radiatorUsesPwm(), 0); return;
         case 0x4e: publishTemperature(true); return;
         case 0x49: {
             const size_t n=strlen(network.ssid);

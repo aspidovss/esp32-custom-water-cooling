@@ -13,10 +13,10 @@ input{vertical-align:middle;max-width:50vw}button:disabled{opacity:.5}#notice{mi
 .key .stored{position:absolute;bottom:4%;right:4%;border:1px solid #23482e;background:#e1fae8;color:#23482e;border-radius:50%;width:1.05rem;height:1.05rem;font-size:.73rem;line-height:1rem}
 .remote .key:disabled{cursor:default}.ir-controls{display:flex;flex-wrap:wrap;gap:.45rem 1rem;align-items:center}.ir-controls input[type=number]{width:5rem;font:inherit}.ir-controls [hidden]{display:none}
 #ir{min-height:1.5em}
-nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:.95rem;margin-bottom:1.1rem}nav a{color:#096666;text-decoration:underline;text-underline-offset:3px}nav a:first-child{margin-right:auto}nav .languages{display:flex;gap:0;border:1px solid #096666;border-radius:8px;overflow:hidden}nav .languages button{margin:0;border:0;border-radius:0;padding:6px 11px;background:white;color:#096666;cursor:pointer}nav button[aria-pressed=true]{color:white;background:#096666}
+
+{{style}}
 </style></head>
-<body><main><nav><a href="/settings">[[Settings & updates · CWC 1.9.0||Настройки Wi-Fi и обновление · CWC 1.9.0]]</a><a href="/settings#reset-settings">[[Reset settings||Сброс настроек]]</a><a href="https://github.com/aspidovss/esp32-custom-water-cooling" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
-<div class="languages" role="group" aria-label="[[Language||Язык]]"><button lang="en" aria-pressed="[[true||false]]" onclick="changeLanguage('en')">EN</button><button lang="ru" aria-pressed="[[false||true]]" onclick="changeLanguage('ru')">RU</button></div></nav>
+<body><main>{{nav:cooling}}
 <h1>[[Cooling controller||Контроллер охлаждения]]</h1>
 <p id="mode" role="status">[[Connecting…||Подключение…]]</p>
 <section><h2>[[Connect with Bluetooth||Подключение по Bluetooth]]</h2>
@@ -59,6 +59,14 @@ nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:.95rem;mar
 </fieldset></div></section>
 <section><h2>[[Radiator fans||Вентиляторы СЖО]]</h2><p id="fans">[[Connecting…||Подключение…]]</p>
 <button data-command="fans on">[[Power on||Подать питание]]</button><button data-command="fans off">[[Power off||Отключить питание]]</button>
+<p><label>[[Fan control||Режим управления вентиляторами]] <select id="fansMode" disabled>
+<option value="relay">[[Relay||Реле]]</option>
+<option value="mosfet">MOSFET PWM</option>
+<option value="relay-mosfet">[[Relay + MOSFET PWM||Реле + MOSFET PWM]]</option>
+</select></label></p>
+<small>[[Stop the fans before changing mode. Match the mode to your wiring.||Перед сменой режима выключите вентиляторы. Выберите режим под вашу схему подключения.]]</small>
+<small id="fansWiring"></small>
+<div id="fansControls" hidden>
 <p><label>[[PWM||ШИМ]] <input id="pwm" type="range" min="0" max="100" value="0">
 <output id="value" for="pwm">0%</output></label>
 <button id="apply">[[Apply||Применить]]</button></p>
@@ -84,7 +92,7 @@ nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:.95rem;mar
 <button id="fansTimingApply">[[Save timing||Сохранить время]]</button>
 <small>[[Applies on the next start.||Применится при следующем запуске.]]</small>
 </fieldset>
-</section>
+</div></section>
 <section><h2>[[Enclosure fan||Кулер корпуса]]</h2><p id="caseFan">[[Connecting…||Подключение…]]</p>
 <fieldset>
 <legend>[[Enclosure temperature||Температура корпуса]] · DHT11</legend>
@@ -220,6 +228,8 @@ const keyButtons = keys.map(([face, name, color, ink], index) => {
 const errors = {
   caseThresholds:'[[Start must be below maximum.||Порог запуска должен быть ниже максимума.]]',
   caseAuto:'[[Disable automatic fan control first.||Сначала отключите авторежим кулера корпуса.]]',
+  fansRunning:'[[Stop the radiator fans before changing mode.||Сначала выключите вентиляторы СЖО.]]',
+  fansRelay:'[[PWM is unavailable in relay mode.||В режиме реле ШИМ недоступен.]]',
   pumpRunning:'[[Stop the pump before changing its control mode.||Выключите помпу перед сменой режима.]]',
   pwmFrequencyRunning:'[[Turn off this output before changing its frequency.||Выключите этот канал перед изменением частоты.]]',
   pwmFrequency:'[[Enter a whole number from 100 to 20000 Hz.||Введите целое число от 100 до 20000 Гц.]]',
@@ -256,7 +266,17 @@ function render(state) {
   }
   renderTiming('pump', state.pumpBoostMs, state.pumpRampMs);
   byId('pumpApplied').textContent = '[[Applied||Фактически]] ' + state.pumpApplied + '%';
-  renderFan('fans', 'pwm', 'value', state.fans, state.applied, state.pwm, state.minPwm, state.maxPwm);
+  byId('fansMode').value=state.fansMode;
+  byId('fansMode').disabled=state.fans;
+  for(const option of byId('fansMode').options) option.disabled=option.value!=='relay' && !state.fansPwmReady;
+  byId('fansControls').hidden=state.fansMode==='relay';
+  byId('fansWiring').textContent={
+    relay:'[[Connect the fans directly through the relay. Full speed only.||Вентиляторы подключены через реле без MOSFET. Только полная скорость.]]',
+    mosfet:'[[Power the MOSFET directly from the supply. The relay stays off.||Питание MOSFET напрямую от блока питания. Реле остаётся выключенным.]]',
+    'relay-mosfet':'[[The relay supplies power to the MOSFET. PWM controls speed.||Реле подаёт питание на MOSFET. Скорость регулируется ШИМ.]]'
+  }[state.fansMode];
+  if(state.fansMode==='relay') byId('fans').textContent=state.fans?'[[On · full speed||Включены · полная скорость]]':'[[Off||Выключены]]';
+  else renderFan('fans', 'pwm', 'value', state.fans, state.applied, state.pwm, state.minPwm, state.maxPwm);
   renderFan('caseFan', 'casePwm', 'caseValue', state.caseFan, state.caseApplied, state.casePwm, state.caseMinPwm, state.caseMaxPwm);
   if (state.caseMode === 2 && !editing.has('casePwm')) {
     byId('casePwm').value = state.caseRequestPwm;
@@ -420,6 +440,11 @@ byId('simulateFlow').onchange = event => {
   const enabled = event.target.checked;
   event.target.checked = !enabled;
   request('flow simulation ' + (enabled ? 'on' : 'off'));
+};
+byId('fansMode').onchange=()=>{
+  editing.delete('pwm');
+  editing.delete('fansFrequencyHz');
+  request('fans mode '+byId('fansMode').value);
 };
 byId('pumpMode').onchange = () => {
   editing.delete('pumpPwm');

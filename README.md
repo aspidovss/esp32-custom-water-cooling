@@ -1,4 +1,4 @@
-# ESP32 Custom Water Cooling · Standard 1.9.0
+# ESP32 Custom Water Cooling · Standard 2.0.0
 
 [Русская версия](README.ru.md) · [Wiring diagram](wiring.svg) · [Relay connections](wiring-relay.svg) · [Enclosure models](STL/)
 
@@ -39,9 +39,27 @@ Choose **Reset settings** in the menu to open the factory reset section. The res
 
 Choose **Standard** for direct control, **Temperature sensor** for local automatic operation, or **Combined** to use the higher of the temperature demand and the latest web, encoder or OUCC request. In Combined mode Off clears the manual request while thermal control continues. The OLED shows the enclosure temperature, Bluetooth and Wi-Fi status. AP indicates access point mode and X indicates offline.
 
-Connect a 3.3 V DHT11 module to GPIO14. **Cooling controls → Enclosure fan** shows the temperature every 2.5 seconds. Manual control is the default. To enable automatic control, enter two whole degrees from 0 to 50, with start below maximum, select **Temperature sensor** and save.
+**Debug → GPIO assignments** lists all 13 signals. The wiring table shows factory defaults. The labels show live pins and the selectors show the next boot configuration. Load defaults or use active assignments to populate the form, then save. Each signal needs a unique pin. With the default layout D17 is free. Before restarting, stop the cooled equipment, power down the controller and match the wiring to the saved assignments. A factory reset restores the default pinout.
+
+The DHT11 quick control in **Debug** applies a free DATA pin immediately when no wiring changes are pending and the 18–40 ms start pulse (default 25 ms). Each regular request checks LOW and release. Pull-up status reports configuration only. Response time is the HIGH pulse before the handshake.
+
+Open **Debug** (/debug) to inspect DATA before the request, handshake, temperature, humidity and error counters since boot. The page reads cached results only. A timeout means a missing or incomplete signal. A checksum error means the received frame failed validation.
+
+Connect a 3.3 V DHT11 module to GPIO14. **Cooling controls → Enclosure fan** shows the temperature every 2 seconds. Manual control is the default. To enable automatic control, enter two whole degrees from 0 to 50, with start below maximum, select **Temperature sensor** and save.
 
 The fan starts at 30 °C and reaches the configured maximum at 45 °C by default. After startup, PWM varies linearly between the saved limits with a floor of 1% in auto mode. The fan stops below the start threshold minus 1 °C. Missing readings, including startup and emulation, select maximum duty in auto mode. The controller stores both thresholds and the mode. Switch back to manual before using direct fan commands. [OUWCC temperature telemetry](OUWCC-1.2.md#enclosure-temperature-in-standard-190)
+
+## Radiator fan control · 2.0.0
+
+Stop the radiator fans before selecting **Cooling → Radiator fans → Fan control**. The mode persists across restarts. The diagrams show the default wiring. Power down before rewiring.
+
+| Mode | Power path | Control |
+|---|---|---|
+| Relay + MOSFET PWM (default) | 12 V → CH2 → MOSFET → fans | Relay power and adjustable PWM |
+| Relay | 12 V → CH2 → fans | On/off only. MOSFET output stays low. |
+| MOSFET PWM | 12 V → MOSFET → fans | Adjustable PWM. CH2 stays off. |
+
+The default pins are D26 for CH2 and D27 for PWM. Both PWM modes use the saved limits, frequency and startup settings. In relay mode, a short encoder press on the radiator toggles power. Web commands are `fans mode relay`, `fans mode mosfet` and `fans mode relay-mosfet`. Read `fansMode` from `/api/status`.
 
 ## Fan PWM ranges · 1.5.0
 
@@ -91,7 +109,7 @@ python .\cwc_wifi.py
 
 Add --client-only to disable the access point after a successful connection. The [OUWCC developer guide](OUWCC-1.2.md) describes Windows rediscovery and the encrypted provisioning protocol.
 
-## Install Standard 1.9.0
+## Install Standard 2.0.0
 
 | Build | First installation | Web update |
 |---|---|---|
@@ -112,7 +130,7 @@ Set-Location esp32-custom-water-cooling
 $pio = "$env:USERPROFILE\.platformio\penv\Scripts\pio.exe"
 ```
 
-**Upgrading from CWC 1.0 with a single application partition?** Migrate to Standard 1.9.0 over USB first. The migration script backs up the old flash and moves the access key and IR records to the new storage location. Use the PlatformIO Python environment from the project root and replace `COM3` with your port. Skip this step on a blank board or a board already using the dual-slot layout.
+**Upgrading from CWC 1.0 with a single application partition?** Migrate to Standard 2.0.0 over USB first. The migration script backs up the old flash and moves the access key and IR records to the new storage location. Use the PlatformIO Python environment from the project root and replace `COM3` with your port. Skip this step on a blank board or a board already using the dual-slot layout.
 
 ```powershell
 & "$env:USERPROFILE\.platformio\penv\Scripts\python.exe" .\migrate_usb.py COM3 hardware

@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class WebPages(unittest.TestCase):
     def test_localization(self):
-        for name in ("web_ui", "settings_ui"):
+        for name in ("web_ui", "settings_ui", "debug_ui"):
             source = (ROOT / "web" / (name + ".html")).read_text(encoding="utf-8")
             for lang in ("en", "ru"):
                 with self.subTest(page=name, lang=lang):
@@ -23,6 +23,8 @@ class WebPages(unittest.TestCase):
                     self.assertEqual(bool(re.search("[А-Яа-яЁё]", page)), lang == "ru")
                     ids = re.findall(r' id="([^"]+)"', page)
                     self.assertEqual(len(ids), len(set(ids)))
+                    self.assertEqual(page.count('aria-current="page"'),1)
+                    self.assertNotIn("{{",page)
                     if name == "settings_ui":
                         self.assertTrue({"username", "current", "newPass", "repeat"} <= set(ids))
                         self.assertIn("api('login'", page)

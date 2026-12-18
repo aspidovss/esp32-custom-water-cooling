@@ -1,4 +1,12 @@
-# OUWCC developer guide · CWC Standard 1.9.0
+# OUWCC developer guide · CWC Standard 2.0.0
+
+Standard 2.0.0 defaults to D14/S for DHT11. Debug supports remapping all 13 signals. Pin assignments are local to the controller and do not change BLE channel identities. The version reply is `FE 48 01 02 00 00 FF EF`. Use the same temperature packet format as 1.9.0.
+
+## Radiator drive mode · Standard 2.0.0
+
+After authentication, query `FE 4F 00 00 00 00 00 EF`. Response `FE 4F 01 mode relay pwm 00 EF` reports mode 0 (relay), 1 (MOSFET) or 2 (relay + MOSFET, default). The last two flags describe which outputs are used. Query again after Web changes. Older firmware can use the default profile.
+
+In mode 0, hide the PWM slider and use the enable bit of command 0x1B. Send 0 for the unused duty byte. In 0x43, bit 2 of byte 2 indicates power. Bytes 3 and 4 show logical 0 or 100, independent of stored PWM limits. This is commanded power, not a tachometer reading. Modes 1 and 2 use the existing PWM protocol.
 
 ## Enclosure temperature in Standard 1.9.0
 
@@ -8,7 +16,7 @@ After login, check the firmware version in `0x48` (1.9.0 replies `FE 48 01 01 09
 
 - Bit 0 indicates a valid DHT11 sample. Decode unsigned little-endian tenths of a degree Celsius. When invalid or 0xFFFF, display “Unavailable”. A valid zero is 0 °C. Clear cached readings on disconnect.
 - Decode mode as `(flags >> 1) & 3`. Standard (0) accepts direct commands. Sensor (1) disables manual controls and rejects 0x40 with `FE 7F 40 08 00 00 00 EF`. Refresh 0x4E on that error. Combined (2) accepts 0x40 and uses the higher demand. Off clears the manual request only. In combined mode 0x43 reports the effective target and applied PWM. Keep the requested value separate to avoid feeding thermal demand back into 0x40. Missing readings select maximum duty in both sensor modes.
-- Bytes 5 and 6 are whole-degree start and maximum thresholds. Configure them in Cooling controls → Enclosure fan. The ESP32 samples every 2.5 seconds and sends changes only. In auto mode missing readings select the configured maximum.
+- Bytes 5 and 6 are whole-degree start and maximum thresholds. Configure them in Cooling controls → Enclosure fan. The ESP32 samples every 2 seconds and sends changes only. In auto mode missing readings select the configured maximum.
 
 Example `FE 4E 03 5E 01 1E 2D EF` reports 35.0 °C, automatic control, 30 °C start and 45 °C maximum. `FE 4E 02 FF FF 1E 2D EF` means automatic control with no valid reading.
 

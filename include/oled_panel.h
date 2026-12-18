@@ -22,15 +22,15 @@ uint8_t panelZone = 0, panelMenuItem = 0, encoderState = 0;
 Fan &panelFan() { return panelCaseFan ? enclosure : radiator; }
 
 uint8_t readEncoder() {
-    return (digitalRead(config::encoderA) << 1) | digitalRead(config::encoderB);
+    return (digitalRead(activePins[encoderA]) << 1) | digitalRead(activePins[encoderB]);
 }
 
 void initPanel() {
-    pinMode(config::encoderA, INPUT_PULLUP);
-    pinMode(config::encoderB, INPUT_PULLUP);
-    pinMode(config::encoderButton, INPUT_PULLUP);
+    pinMode(activePins[encoderA], INPUT_PULLUP);
+    pinMode(activePins[encoderB], INPUT_PULLUP);
+    pinMode(activePins[encoderButton], INPUT_PULLUP);
     encoderState = readEncoder();
-    if (!Wire.begin(config::oledSda, config::oledScl, 100000)) return;
+    if (!Wire.begin(activePins[oledSda], activePins[oledScl], 100000)) return;
     Wire.setTimeOut(10);
     Wire.beginTransmission(config::oledAddress);
     oledReady = Wire.endTransmission() == 0;
@@ -131,12 +131,13 @@ void drawPanelStatus(uint32_t now) {
     const bool fanEdit = panelEdit && panelZone == 1;
     const bool pumpEdit = panelEdit && panelZone == 2;
     snprintf(pwm, sizeof(pwm), "%u%%", unsigned(fanEdit ? (panelCaseFan ? caseRequestPwm : fan.target) : fan.applied));
+    if (relayOnly(fan)) strcpy(pwm,fan.on?"ON":"OFF");
     if (pumpUsesPwm() && (pumpOn || pumpEdit))
         snprintf(pump, sizeof(pump), "%u%%", unsigned(pumpEdit ? pumpDrive.target : pumpDrive.applied));
     else
         strcpy(pump, pumpOn ? "ON" : "OFF");
 
-    unsigned fanPhase = fan.applied ? now/110 : 0, dropPhase = now/125;
+    unsigned fanPhase = (relayOnly(fan) ? fan.on : fan.applied) ? now/110 : 0, dropPhase = now/125;
     const char *fanLabel = "FAN";
     if (panelCaseFan) {
         fanLabel = caseMode == CaseMode::Combined ? "MIX" : caseMode == CaseMode::Sensor ? "AUTO" : "CASE";
@@ -257,13 +258,14 @@ void clickPanel() {
         } else panelMenu = false;
     } else if (panelEdit) panelEdit = false;
     else if (panelZone == 0) { panelMenu = true; panelMenuItem = 0; }
+    else if (panelZone == 1 && relayOnly(panelFan())) setFan(radiator,!radiator.on);
     else if (panelZone == 2 && !pumpUsesPwm()) setPump(!pumpOn);
     else panelEdit = true;
 }
 
 void updatePanel(uint32_t now) {
     if (emulation) return;
-    if (panelZone == 1 && panelCaseFan && caseMode == CaseMode::Sensor) panelEdit = false;
+    if (panelZone == 1 && (relayOnly(panelFan()) || (panelCaseFan && caseMode == CaseMode::Sensor))) panelEdit = false;
     static const int8_t steps[16] = {0, 1, -1, 0, -1, 0, 0, 1, 1, 0, 0, -1, 0, -1, 1, 0};
     static int8_t movement = 0;
     const uint8_t next = readEncoder();
@@ -277,7 +279,7 @@ void updatePanel(uint32_t now) {
 
     static bool lastReading = false, buttonDown = false, pressed = false;
     static uint32_t changed = 0, pressedAt = 0;
-    const bool reading = digitalRead(config::encoderButton) == LOW;
+    const bool reading = digitalRead(activePins[encoderButton]) == LOW;
     if (reading != lastReading) { lastReading = reading; changed = now; }
     if (reading != buttonDown && now - changed >= 30) {
         buttonDown = reading;
@@ -285,7 +287,7 @@ void updatePanel(uint32_t now) {
         else if (pressed) {
             pressed = false;
             if (now - pressedAt < 650) clickPanel();
-            else if (!panelMenu && panelZone == 1 && panelFan().ready && !(panelCaseFan && caseMode == CaseMode::Sensor))
+            else if (!panelMenu && panelZone == 1 && (panelFan().ready || relayOnly(panelFan())) && !(panelCaseFan && caseMode == CaseMode::Sensor))
             {
                 if (panelCaseFan) requestEnclosure(!caseRequestOn, caseRequestPwm);
                 else setFan(radiator, !radiator.on);

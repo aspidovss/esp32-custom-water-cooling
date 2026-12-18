@@ -27,8 +27,8 @@
 #if CWC_LEGACY
 #define CWC_VERSION "1.4.0-legacy"
 #else
-#define CWC_VERSION "1.9.0"
-#include <DHT.h>
+#define CWC_VERSION "2.0.0"
+#include "enclosure_dht.h"
 #include <mbedtls/base64.h>
 #include <mbedtls/pkcs5.h>
 #endif
@@ -53,11 +53,18 @@ constexpr uint32_t maxIrFrameUs = 350000;
 WebServer web(80);
 
 Preferences storage;
-IRrecv receiver(config::irRx, irBufferSize, 50);
-IRsend transmitter(config::irTx, config::irTxInverted);
+bool storageReady = false;
+#include "pin_map.h"
+IRrecv &receiver() {
+    static IRrecv instance(activePins[irRx], irBufferSize, 50);
+    return instance;
+}
+IRsend &transmitter() {
+    static IRsend instance(activePins[irTxPin], config::irTxInverted);
+    return instance;
+}
 SSD1306AsciiWire oled;
 
-bool storageReady = false;
 std::atomic<uint32_t> connection{0};
 std::atomic<bool> uploadLocked{false};
 bool pumpOn = false;
@@ -95,7 +102,13 @@ Fan enclosure(config::casePwm, CWC_LEGACY ? 1 : 2, config::casePwmInverted, conf
 Fan pumpDrive(config::pumpPwm, 4, config::pumpPwmInverted,
               CWC_LEGACY ? config::legacyPumpMinimum : config::pumpMinimum, 100,
               CWC_LEGACY ? config::fanPwmHz : 20000);
-enum class PumpMode : uint8_t { Relay, Mosfet, RelayMosfet };
+enum class DriveMode : uint8_t { Relay, Mosfet, RelayMosfet };
+using PumpMode = DriveMode;
+DriveMode radiatorMode = DriveMode::RelayMosfet;
+bool radiatorUsesPwm() { return radiatorMode != DriveMode::Relay; }
+bool radiatorUsesRelay() { return radiatorMode != DriveMode::Mosfet; }
+bool relayOnly(const Fan &fan) { return &fan == &radiator && !radiatorUsesPwm(); }
+uint8_t radiatorDuty() { return radiatorUsesPwm() ? radiator.applied : (radiator.on ? 100 : 0); }
 PumpMode pumpMode = PumpMode::Relay;
 bool pumpRelaySettling = false;
 uint32_t pumpRelayStarted = 0;
@@ -129,8 +142,8 @@ bool applyPwmFrequency(const Fan &drive, uint16_t frequency) {
 #endif
 
 bool pumpUsesPwm() { return pumpMode != PumpMode::Relay; }
-const char *pumpModeName() {
-    switch (pumpMode) {
+const char *modeName(DriveMode mode) {
+    switch (mode) {
         case PumpMode::Mosfet: return "mosfet";
         case PumpMode::RelayMosfet: return "relay-mosfet";
         default: return "relay";
@@ -182,6 +195,8 @@ void initRelay(uint8_t pin, bool activeLow) {
 }
 
 void writePwm(Fan &fan, uint8_t percent) {
+    // Includes the OTA full-speed path. Relay-only wiring bypasses the MOSFET.
+    if (relayOnly(fan)) percent=0;
     if (!fan.ready) return;
     if (!emulation && fan.applied != percent) {
         const uint16_t duty = (percent * maxDuty + 50) / 100;
@@ -205,7 +220,7 @@ void initFan(Fan &fan) {
 }
 
 uint32_t startupHoldMs(const Fan &fan) {
-    return fan.activeTiming.boostMs + (&fan == &radiator ? config::relaySettleMs : 0);
+    return fan.activeTiming.boostMs + (&fan == &radiator && radiatorUsesRelay() ? config::relaySettleMs : 0);
 }
 
 void setFan(Fan &fan, bool on) {
@@ -214,10 +229,10 @@ void setFan(Fan &fan, bool on) {
         if (&fan != &pumpDrive) fan.activeTiming = fan.timing;
         const bool boost = startupHoldMs(fan) || fan.activeTiming.rampMs;
         writePwm(fan, fan.target && boost ? fan.maximum : fan.target);
-        if (&fan == &radiator) setRelay(config::fanRelay, config::fanRelayActiveLow, true);
+        if (&fan == &radiator && radiatorUsesRelay()) setRelay(activePins[fanRelay], config::fanRelayActiveLow, true);
         fan.started = millis();
     } else {
-        if (&fan == &radiator) setRelay(config::fanRelay, config::fanRelayActiveLow, false);
+        if (&fan == &radiator && radiatorUsesRelay()) setRelay(activePins[fanRelay], config::fanRelayActiveLow, false);
         writePwm(fan, 0);
     }
     fan.on = on;
@@ -230,7 +245,7 @@ void setFanTarget(Fan &fan, uint8_t target) {
 }
 
 void updateFan(Fan &fan, uint32_t now) {
-    if (!fan.on) return;
+    if (!fan.on || relayOnly(fan)) return;
     if (!fan.target) {
         writePwm(fan, 0);
         return;
@@ -253,7 +268,7 @@ void updateFan(Fan &fan, uint32_t now) {
 }
 
 #if !CWC_LEGACY
-DHT enclosureSensor(config::enclosureDht11, DHT11);
+EnclosureDht enclosureSensor(config::enclosureDht11);
 int enclosureDeciC = -1;
 enum class CaseMode : uint8_t { Standard, Sensor, Combined };
 CaseMode caseMode = CaseMode::Standard;
@@ -291,12 +306,11 @@ void requestEnclosure(bool on, uint8_t duty) {
     controlEnclosure();
 }
 
-void updateEnclosureSensor(uint32_t now) {
-    static uint32_t lastRead;
-    if (emulation || uploadLocked || now - lastRead < 2500) return;
-    lastRead = now;
-    const float temperature = enclosureSensor.readTemperature();
-    enclosureDeciC = temperature >= 0 && temperature <= 50 ? int(temperature * 10 + 0.5f) : -1;
+void updateEnclosureSensor() {
+    static uint32_t lastReadUs;
+    if (emulation || uploadLocked || micros() - lastReadUs < 2000000UL) return;
+    lastReadUs = micros();
+    enclosureDeciC = enclosureSensor.readDeciC();
     controlEnclosure();
 }
 #endif
@@ -312,15 +326,15 @@ bool setPump(bool on) {
     if (!on) {
         pumpRelaySettling = false;
         setFan(pumpDrive, false);
-        setRelay(config::pumpRelay, config::pumpRelayActiveLow, false);
+        setRelay(activePins[pumpRelay], config::pumpRelayActiveLow, false);
     } else if (pumpMode == PumpMode::RelayMosfet) {
-        setRelay(config::pumpRelay, config::pumpRelayActiveLow, true);
+        setRelay(activePins[pumpRelay], config::pumpRelayActiveLow, true);
         pumpRelayStarted = millis();
         pumpRelaySettling = true;
     } else if (pumpMode == PumpMode::Mosfet) {
         startPumpDrive();
     } else {
-        setRelay(config::pumpRelay, config::pumpRelayActiveLow, true);
+        setRelay(activePins[pumpRelay], config::pumpRelayActiveLow, true);
     }
     pumpOn = on;
     return true;
@@ -342,15 +356,15 @@ uint8_t panelSelection = 0;
 uint8_t encoderState = 0;
 
 uint8_t readEncoder() {
-    return (digitalRead(config::encoderA) << 1) | digitalRead(config::encoderB);
+    return (digitalRead(activePins[encoderA]) << 1) | digitalRead(activePins[encoderB]);
 }
 
 void initPanel() {
-    pinMode(config::encoderA, INPUT_PULLUP);
-    pinMode(config::encoderB, INPUT_PULLUP);
-    pinMode(config::encoderButton, INPUT_PULLUP);
+    pinMode(activePins[encoderA], INPUT_PULLUP);
+    pinMode(activePins[encoderB], INPUT_PULLUP);
+    pinMode(activePins[encoderButton], INPUT_PULLUP);
     encoderState = readEncoder();
-    if (!Wire.begin(config::oledSda, config::oledScl, 100000)) return;
+    if (!Wire.begin(activePins[oledSda], activePins[oledScl], 100000)) return;
     Wire.setTimeOut(10);
     Wire.beginTransmission(config::oledAddress);
     oledReady = Wire.endTransmission() == 0;
@@ -393,7 +407,7 @@ void updatePanel(uint32_t now) {
     static bool pressed = false;
     static uint32_t changed = 0;
     static uint32_t pressedAt = 0;
-    const bool reading = digitalRead(config::encoderButton) == LOW;
+    const bool reading = digitalRead(activePins[encoderButton]) == LOW;
     if (reading != lastReading) {
         lastReading = reading;
         changed = now;
@@ -457,26 +471,26 @@ void updateIr() {
     if (millis() - learnStarted >= config::irLearnMs) {
         learningSlot = 0;
         irStatus = "timeout";
-        if (!emulation) receiver.disableIRIn();
+        if (!emulation) receiver().disableIRIn();
         return;
     }
     if (emulation) return;
 
     decode_results result{};
-    if (!receiver.decode(&result)) return;
+    if (!receiver().decode(&result)) return;
     if (result.overflow || result.repeat || result.rawlen < 7) {
-        receiver.resume();
+        receiver().resume();
         return;
     }
 
     const size_t count = getCorrectedRawLength(&result);
     std::unique_ptr<uint16_t[]> pulses(resultToRawArray(&result));
     if (pulses && !validFrame(pulses.get(), count)) {
-        receiver.resume();
+        receiver().resume();
         return;
     }
 
-    receiver.disableIRIn();
+    receiver().disableIRIn();
     char key[8];
     slotKey(learningSlot, key);
     const size_t bytes = count * sizeof(uint16_t);
@@ -531,7 +545,7 @@ void updateIrTransmission() {
         return;
     }
 
-    if (!emulation) transmitter.sendRaw(irTx.pulses, irTx.length, config::irCarrierKhz);
+    if (!emulation) transmitter().sendRaw(irTx.pulses, irTx.length, config::irCarrierKhz);
     ++irTx.sent;
     const uint32_t finished = emulation ? now + irTx.frameMs : millis();
     irTx.nextFrameAt = finished + irTx.gap;
@@ -630,7 +644,7 @@ const char *execute(const String &command) {
 #endif
     if (command == "status") return nullptr;
     if (command == "irstop") {
-        if (learningSlot && !emulation) receiver.disableIRIn();
+        if (learningSlot && !emulation) receiver().disableIRIn();
         if (learningSlot || irTx.active) irStatus = "stopped";
         learningSlot = 0;
         irTx.active = false;
@@ -658,7 +672,7 @@ const char *execute(const String &command) {
         command == "case on" || command == "case off") {
         Fan &fan = command.startsWith("fans") ? radiator : enclosure;
         const bool on = command.endsWith(" on");
-        if (on && !fan.ready) return "pwm";
+        if (on && !fan.ready && !relayOnly(fan)) return "pwm";
 #if !CWC_LEGACY
         if (&fan == &enclosure) {
             requestEnclosure(on, caseRequestPwm);
@@ -670,6 +684,26 @@ const char *execute(const String &command) {
     }
 
     uint8_t value;
+#if !CWC_LEGACY
+    if (command.startsWith("fans mode ")) {
+        const String mode=command.substring(10);
+        DriveMode next;
+        if (mode=="relay") next=DriveMode::Relay;
+        else if (mode=="mosfet") next=DriveMode::Mosfet;
+        else if (mode=="relay-mosfet") next=DriveMode::RelayMosfet;
+        else return "command";
+        if (next==radiatorMode) return nullptr;
+        if (radiator.on) return "fansRunning";
+        if (next!=DriveMode::Relay && !radiator.ready) return "pwm";
+        if (!storageReady || storage.putUChar("radMode",uint8_t(next))!=1) return "storage";
+        setRelay(activePins[fanRelay],config::fanRelayActiveLow,false);
+        writePwm(radiator,0);
+        radiatorMode=next;
+        return nullptr;
+    }
+    if (!radiatorUsesPwm() && (command.startsWith("pwm ") || command.startsWith("fanrange ") ||
+        command.startsWith("fansfreq ") || command.startsWith("fanstime "))) return "fansRelay";
+#endif
     if (command.startsWith("pump mode ")) {
         const String mode = command.substring(10);
         PumpMode next;
@@ -794,7 +828,7 @@ const char *execute(const String &command) {
         irTx.sent = 0;
         learnStarted = millis();
         irStatus = "waiting";
-        if (!emulation) receiver.enableIRIn();
+        if (!emulation) receiver().enableIRIn();
         return nullptr;
     }
     if (command.startsWith("send ")) return parseIrSend(command.substring(5));
@@ -810,8 +844,9 @@ String statusJson() {
     json += String(",\"bleConnected\":") + ((connection.load() & 1) ? "true" : "false");
     json += ",\"pump\":";
     json += pumpOn ? "true" : "false";
-    json += String(",\"pumpMode\":\"") + pumpModeName() + "\"";
+    json += String(",\"pumpMode\":\"") + modeName(pumpMode) + "\"";
 #if !CWC_LEGACY
+    json += String(",\"fansMode\":\"") + modeName(radiatorMode) + "\"";
     json += ",\"oledRotation\":" + String(oledFrame.rotation);
     json += ",\"caseTemperatureC\":";
     json += enclosureDeciC < 0 ? String("null") : String(enclosureDeciC / 10.0f, 1);
@@ -844,7 +879,7 @@ String statusJson() {
     json += ",\"pwm\":";
     json += String(radiator.target);
     json += ",\"applied\":";
-    json += String(radiator.applied);
+    json += String(radiatorDuty());
     json += ",\"minPwm\":";
     json += String(radiator.minimum);
     json += ",\"maxPwm\":" + String(radiator.maximum);
@@ -891,6 +926,65 @@ void startWeb() {
     const char *headers[] = {"X-Controller-Command","Cookie"};
     web.collectHeaders(headers, 2);
 #if !CWC_LEGACY
+    web.on("/debug", HTTP_GET, [] {
+        if (webAuthorized()) web.send_P(200,"text/html; charset=utf-8",russianWeb()?debugUiRU:debugUiEN);
+    });
+    web.on("/api/pins", HTTP_GET, [] {
+        if (!webAuthorized()) return;
+        PinMap defaults;
+        web.sendHeader("Cache-Control","no-store");
+        String json="{\"active\":"+pinList(activePins.values,signalCount);
+        json+=",\"saved\":"+pinList(savedPins.values,signalCount);
+        json+=",\"defaults\":"+pinList(defaults.values,signalCount);
+        json+=",\"choices\":"+pinList(PinMap::choices,sizeof(PinMap::choices))+"}";
+        web.send(200,"application/json",json);
+    });
+    web.on("/api/pins", HTTP_POST, [] {
+        if (!allowed()) return;
+        if (uploadLocked || restartPending || !storageReady) return web.send(409,"text/plain","busy");
+        PinMap next;
+        for (int i=0;i<signalCount;++i) {
+            String value=web.arg(String("p")+i);
+            long n=value.toInt();
+            if (value!=String(n) || !PinMap::allowedPin(n)) return web.send(400,"text/plain","pin");
+            next[i]=n;
+        }
+        if (!next.valid()) return web.send(400,"text/plain","duplicate");
+        if (storage.putBytes(pinKey,&next,sizeof(next))!=sizeof(next)) return web.send(500,"text/plain","storage");
+        savedPins=next;
+        web.send(200,"text/plain",pendingPins()?"pending":"active");
+    });
+    web.on("/api/debug", HTTP_POST, [] {
+        if (!allowed()) return;
+        if (uploadLocked || restartPending || !storageReady) return web.send(409,"text/plain","busy");
+        String pin=web.arg("pin"), ms=web.arg("ms");
+        int duration=ms.toInt();
+        if ((!PinMap::allowedPin(pin.toInt()) || pin!=String(pin.toInt())) || duration<18 || duration>40 || String(duration)!=ms)
+            return web.send(400,"text/plain","range");
+        const int next=pin.toInt();
+        const int oldPin=enclosureSensor.pin, oldMs=enclosureSensor.startMs;
+        PinMap updated=activePins;
+        updated[enclosureDht11]=next;
+        if (!updated.valid() || (oldPin!=next && pendingPins())) return web.send(409,"text/plain","pin");
+        if (oldPin!=next || oldMs!=duration) {
+            enclosureDeciC=-1;
+            controlEnclosure();
+            if (!enclosureSensor.configure(next,duration,emulation) ||
+                storage.putUShort("dhtCfg",(oldPin<<8)|duration)!=2 ||
+                (oldPin!=next && storage.putBytes(pinKey,&updated,sizeof(updated))!=sizeof(updated))) {
+                enclosureSensor.configure(oldPin,oldMs,emulation);
+                storage.putUShort("dhtCfg",(oldPin<<8)|oldMs);
+                return web.send(500,"text/plain","config");
+            }
+            if (oldPin!=next) activePins=savedPins=updated;
+        }
+        web.send(200,"text/plain","OK");
+    });
+    web.on("/api/debug", HTTP_GET, [] {
+        if (!webAuthorized()) return;
+        web.sendHeader("Cache-Control","no-store");
+        web.send(200,"application/json",enclosureSensor.json(emulation,enclosureDeciC));
+    });
     web.on("/api/login",HTTP_POST,updateWebLogin);
 #endif
     web.on("/", HTTP_GET, [] {
@@ -920,10 +1014,18 @@ void startWeb() {
 }  // namespace
 
 void setup() {
+    storageReady = storage.begin("cooler", false);
+#if !CWC_LEGACY
+    loadPins();
+    radiator.pin=activePins[fanPwm];
+    enclosure.pin=activePins[casePwm];
+    pumpDrive.pin=activePins[pumpPwm];
+    enclosureSensor.pin=activePins[enclosureDht11];
+#endif
     if (!emulation) {
-        initRelay(config::pumpRelay, config::pumpRelayActiveLow);
-        initRelay(config::fanRelay, config::fanRelayActiveLow);
-        transmitter.begin();
+        initRelay(activePins[pumpRelay], config::pumpRelayActiveLow);
+        initRelay(activePins[fanRelay], config::fanRelayActiveLow);
+        transmitter().begin();
     }
     initFan(radiator);
     initFan(enclosure);
@@ -932,7 +1034,7 @@ void setup() {
 
     Serial.begin(115200);
     Serial.printf("\nCooler mode: %s\n", emulation ? "emulation" : "hardware");
-    storageReady = storage.begin("cooler", false);
+
 #if !CWC_LEGACY
     loadPanelSettings();
 #endif
@@ -967,6 +1069,8 @@ void setup() {
         const PumpMode oldMode = storage.getBool("pumpMosfet", false) ? PumpMode::Mosfet : PumpMode::Relay;
         pumpMode = oldMode;
 #if !CWC_LEGACY
+        const uint8_t radMode=storage.getUChar("radMode",uint8_t(DriveMode::RelayMosfet));
+        if (radMode<=uint8_t(DriveMode::RelayMosfet)) radiatorMode=DriveMode(radMode);
         const uint8_t mode = storage.getUChar("pumpMode", uint8_t(oldMode));
         simulateFlow = storage.getBool("simulateFlow", true);
         if (mode <= uint8_t(PumpMode::RelayMosfet)) pumpMode = PumpMode(mode);
@@ -1016,6 +1120,11 @@ void setup() {
     }
 
 #if !CWC_LEGACY
+    const uint16_t dhtCfg=storageReady?storage.getUShort("dhtCfg",0):0;
+    if ((dhtCfg&255)>=18 && (dhtCfg&255)<=40) {
+
+        enclosureSensor.startMs=dhtCfg&255;
+    }
     if (!emulation) enclosureSensor.begin();
     if (storageReady) {
         const uint32_t saved = storage.getUInt("caseTemp", 0);
@@ -1053,7 +1162,7 @@ void loop() {
     updatePanel(now);
     updateIr();
 #if !CWC_LEGACY
-    updateEnclosureSensor(now);
+    updateEnclosureSensor();
     serialWebRecovery();
 #endif
     tickDevice();
