@@ -71,15 +71,23 @@ struct Outputs {
     uint8_t pump,rad,box,rt,bt,simulation;
 };
 Outputs snapshot() {
+#if !CWC_LEGACY
+    return {pumpOn,radiator.on,caseRequestOn,radiator.target,caseRequestPwm,emulation};
+#else
     return {pumpOn,radiator.on,enclosure.on,radiator.target,enclosure.target,emulation};
+#endif
 }
 void restore(const Outputs &o) {
     if (o.simulation!=emulation || o.rt>100 || o.bt>100) return;
     setFanTarget(radiator,o.rt);
-    setFanTarget(enclosure,o.bt);
     setPump(o.pump);
     setFan(radiator,o.rad);
+#if CWC_LEGACY
+    setFanTarget(enclosure,o.bt);
     setFan(enclosure,o.box);
+#else
+    requestEnclosure(o.box && caseMode != CaseMode::Sensor, o.bt);
+#endif
 }
 void initDevice() {
     WiFi.persistent(false);
@@ -221,6 +229,9 @@ void cleanupUpload() {
     restore(ota.before);
     ota={};
     uploadLocked=false;
+#if !CWC_LEGACY
+    controlEnclosure();
+#endif
 }
 void uploadChunk() {
     auto &file=web.upload();

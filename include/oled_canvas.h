@@ -35,6 +35,31 @@ struct OledCanvas {
 
     void center(int x, int y, const char *s) { text(x - int(strlen(s))*3, y, s); }
 
+    // Three columns per digit, one per dot and one blank between glyphs.
+    void portraitIp(int y, const char *address) {
+        static constexpr uint8_t digits[10][3] = {
+            {0x7f,0x41,0x7f}, {0x42,0x7f,0x40}, {0x79,0x49,0x4f},
+            {0x49,0x49,0x7f}, {0x0f,0x08,0x7f}, {0x4f,0x49,0x79},
+            {0x7f,0x49,0x79}, {0x01,0x01,0x7f}, {0x7f,0x49,0x7f},
+            {0x4f,0x49,0x7f}
+        };
+        int span = -1;
+        for (const char *p = address; *p; ++p) span += *p == '.' ? 2 : 4;
+        int x = (width() - span) / 2;
+        for (const char *p = address; *p; ++p) {
+            if (*p == '.') {
+                pixel(x, y+6);
+                x += 2;
+            } else if (*p >= '0' && *p <= '9') {
+                const auto &glyph = digits[*p - '0'];
+                for (int col = 0; col < 3; ++col)
+                    for (int row = 0; row < 7; ++row)
+                        if (glyph[col] & (1 << row)) pixel(x+col, y+row);
+                x += 4;
+            }
+        }
+    }
+
     void fan(int cx, int cy, unsigned phase) {
         static constexpr int8_t cs[] = {16,15,11,6,0,-6,-11,-15,-16,-15,-11,-6,0,6,11,15};
         static constexpr int8_t sn[] = {0,6,11,15,16,15,11,6,0,-6,-11,-15,-16,-15,-11,-6};

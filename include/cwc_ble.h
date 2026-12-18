@@ -129,7 +129,21 @@ void publishFanLimits(bool force) {
     }
 }
 
+void publishTemperature(bool force) {
+    static uint32_t previousSession;
+    static uint8_t previous[8];
+    const uint16_t value = enclosureDeciC < 0 ? 0xffff : enclosureDeciC;
+    const uint8_t flags = (enclosureDeciC >= 0 ? 1 : 0) | (uint8_t(caseMode) << 1);
+    uint8_t frame[] = {0xfe, 0x4e, flags, uint8_t(value), uint8_t(value >> 8), caseStartC, caseFullC, 0xef};
+    if (force || session != previousSession || memcmp(previous, frame, sizeof(frame))) {
+        notifyCwc(frame, sizeof(frame));
+        memcpy(previous, frame, sizeof(frame));
+        previousSession = session;
+    }
+}
+
 void publish(bool force) {
+    publishTemperature(false);
     publishFanLimits(false);
     publishPump(false);
     static uint8_t previous[8];
@@ -190,9 +204,14 @@ void processPacket(Packet &packet) {
     switch (cmd) {
         case 0x19: case 0x38: break; // Link management never powers down cooling.
         case 0x1b: case 0x40: {
+            if (cmd == 0x40 && caseMode == CaseMode::Sensor) return reply(0x7f, cmd, 8);
             Fan &fan = cmd==0x1b ? radiator : enclosure;
             if (en && !fan.ready) return reply(0x7f, cmd, 3);
             if (a>100) return reply(0x7f, cmd, 2);
+            if (cmd == 0x40) {
+                requestEnclosure(en, en ? a : caseRequestPwm);
+                break;
+            }
             if (en) setFanTarget(fan, a);
             setFan(fan, en);
             break;
@@ -220,7 +239,8 @@ void processPacket(Packet &packet) {
             sendNetwork();
             return;
         case 0x47: sendNetwork(); return;
-        case 0x48: reply(cmd, 1, 1, 8, 1, 255); return;
+        case 0x48: reply(cmd, 1, 1, 9, 0, 255); return;
+        case 0x4e: publishTemperature(true); return;
         case 0x49: {
             const size_t n=strlen(network.ssid);
             for (size_t i=0;i==0 || i<n;i+=16) {
@@ -269,6 +289,20 @@ void updateBluetooth() {
         advertising=false;
         advertiseAt=millis()-2750;
     }
+#if !CWC_LEGACY
+    if (blePaused) {
+        if (session & 1) {
+            if (!resetting || millis()-resetAt >= 3000) {
+                resetting=true;
+                resetAt=millis();
+                bleServer->disconnect(bleServer->getConnId());
+            }
+        } else if (advertising.exchange(false)) {
+            BLEDevice::getAdvertising()->stop();
+        }
+        return;
+    }
+#endif
     if (!(session & 1) && !advertising && millis()-advertiseAt>=3000) {
         advertiseAt=millis();
         BLEDevice::startAdvertising();

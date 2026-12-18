@@ -11,6 +11,7 @@ constexpr uint8_t legacyPumpMinimum = 70;
 constexpr uint8_t fanRelay = 26;
 constexpr uint8_t fanPwm = 27;
 constexpr uint8_t casePwm = 23;
+constexpr uint8_t enclosureDht11 = 14;  // Reserved for the enclosure sensor DATA line.
 constexpr uint8_t irRx = 32;
 constexpr uint8_t irTx = 33;
 constexpr uint8_t oledSda = 21;

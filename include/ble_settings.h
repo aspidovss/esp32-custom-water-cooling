@@ -5,6 +5,7 @@ std::atomic<uint32_t> received{0}, dropped{0};
 uint32_t sent, rejected, lastRx;
 uint8_t lastOpcode;
 bool resetting;
+bool blePaused;
 std::atomic<bool> advertising{false};
 std::atomic<uint32_t> advFailures{0};
 uint32_t advertiseAt,resetAt;
@@ -44,6 +45,25 @@ void resetBle() {
     }
 }
 
+bool setBlePaused(bool paused) {
+    if (!bleServer || !inbox) return false;
+    blePaused=paused;
+    if (paused) {
+        clearSession();
+        xQueueReset(inbox);
+    } else advertiseAt=millis()-2750;
+    return true;
+}
+
+bool restoreBleDefaults() {
+    if (!storageReady || !bleServer || resetting) return false;
+    if (storage.isKey("bleKey") && !storage.remove("bleKey")) return false;
+    memcpy(bleKey, accessKey, sizeof(bleKey));
+    blePaused=false;
+    resetBle();
+    return true;
+}
+
 void bleRoutes() {
 #if !CWC_LEGACY
     web.on("/api/ble/key",HTTP_POST,[](){
@@ -68,26 +88,32 @@ void bleRoutes() {
 #if CWC_LEGACY
         s+=",\"profile\":\"Mk1\"";
 #else
-        s+=",\"profile\":\"CWC\",\"authorized\":"+String(linked && authorized);
+        s+=",\"paused\":"+String(blePaused);
+        s+=",\"profile\":\"CWC\",\"authorized\":"+String(linked && !blePaused && session==connection.load() && authorized);
 #endif
         web.send(200,"application/json",s+"}");
     });
     web.on("/api/ble",HTTP_POST,[](){
         if (!allowed()) return;
         String op=web.arg("action");
-        if (!bleServer || resetting) return web.send(409,"text/plain","BLE unavailable");
-        if (op=="reset" || op=="key") {
+        if (!bleServer) return web.send(409,"text/plain","BLE unavailable");
+#if !CWC_LEGACY
+        if (op=="resume" || op=="disconnect") {
+            if (!setBlePaused(op=="disconnect")) return web.send(409,"text/plain","BLE unavailable");
+            return web.send(200,"text/plain","OK");
+        }
+#endif
+        if (resetting) return web.send(409,"text/plain","BLE unavailable");
+        if (op=="reset") {
+            if (!restoreBleDefaults()) return web.send(500,"text/plain","NVS");
+            return web.send(200,"text/plain","OK");
+        }
+        if (op=="key") {
             if (!storageReady) return web.send(500,"text/plain","NVS");
             String next=web.arg("key");
-            if (op=="reset") {
-                if (storage.isKey("bleKey") && !storage.remove("bleKey"))
-                    return web.send(500,"text/plain","NVS");
-                next=accessKey;
-            } else {
-                if (next.length()!=16 || strspn(next.c_str(),"0123456789abcdefABCDEF")!=16)
-                    return web.send(400,"text/plain","16 hex characters");
-                if (storage.putString("bleKey",next)!=16) return web.send(500,"text/plain","NVS");
-            }
+            if (next.length()!=16 || strspn(next.c_str(),"0123456789abcdefABCDEF")!=16)
+                return web.send(400,"text/plain","16 hex characters");
+            if (storage.putString("bleKey",next)!=16) return web.send(500,"text/plain","NVS");
             next.toCharArray(bleKey,sizeof(bleKey));
         } else if (op!="disconnect") return web.send(400,"text/plain","action");
         resetBle();

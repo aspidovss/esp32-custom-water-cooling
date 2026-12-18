@@ -15,7 +15,7 @@ input{vertical-align:middle;max-width:50vw}button:disabled{opacity:.5}#notice{mi
 #ir{min-height:1.5em}
 nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:.95rem;margin-bottom:1.1rem}nav a{color:#096666;text-decoration:underline;text-underline-offset:3px}nav a:first-child{margin-right:auto}nav .languages{display:flex;gap:0;border:1px solid #096666;border-radius:8px;overflow:hidden}nav .languages button{margin:0;border:0;border-radius:0;padding:6px 11px;background:white;color:#096666;cursor:pointer}nav button[aria-pressed=true]{color:white;background:#096666}
 </style></head>
-<body><main><nav><a href="/settings">[[Settings & updates · CWC 1.8.1||Настройки Wi-Fi и обновление · CWC 1.8.1]]</a><a href="/settings#reset-settings">[[Reset settings||Сброс настроек]]</a><a href="https://github.com/aspidovss/esp32-custom-water-cooling" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
+<body><main><nav><a href="/settings">[[Settings & updates · CWC 1.9.0||Настройки Wi-Fi и обновление · CWC 1.9.0]]</a><a href="/settings#reset-settings">[[Reset settings||Сброс настроек]]</a><a href="https://github.com/aspidovss/esp32-custom-water-cooling" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
 <div class="languages" role="group" aria-label="[[Language||Язык]]"><button lang="en" aria-pressed="[[true||false]]" onclick="changeLanguage('en')">EN</button><button lang="ru" aria-pressed="[[false||true]]" onclick="changeLanguage('ru')">RU</button></div></nav>
 <h1>[[Cooling controller||Контроллер охлаждения]]</h1>
 <p id="mode" role="status">[[Connecting…||Подключение…]]</p>
@@ -86,10 +86,27 @@ nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:.95rem;mar
 </fieldset>
 </section>
 <section><h2>[[Enclosure fan||Кулер корпуса]]</h2><p id="caseFan">[[Connecting…||Подключение…]]</p>
+<fieldset>
+<legend>[[Enclosure temperature||Температура корпуса]] · DHT11</legend>
+<p><strong id="caseTemperature">—</strong> <span id="caseMode"></span></p>
+<label>[[Fan mode||Режим обдува]] <select id="caseControl">
+<option value="0">[[Standard||Стандартный]]</option>
+<option value="1">[[Temperature sensor||По датчику температуры]]</option>
+<option value="2">[[Combined||Комбинированный]]</option>
+</select></label>
+<p><label>[[Start (°C)||Запуск (°C)]] <input id="caseStartC" type="number" min="0" max="49" required></label>
+<label>[[Maximum (°C)||Максимум (°C)]] <input id="caseFullC" type="number" min="1" max="50" required></label>
+<button id="caseTempApply">[[Save||Сохранить]]</button></p>
+<small id="caseHint"></small>
+<output id="tempError" role="status"></output>
+</fieldset>
+<fieldset id="caseManual"><legend>[[Manual control||Ручное управление]]</legend>
+<small id="caseRequest"></small>
 <button data-command="case on">[[Turn on||Включить]]</button><button data-command="case off">[[Turn off||Выключить]]</button>
 <p><label>[[PWM||ШИМ]] <input id="casePwm" type="range" min="40" max="100" value="65">
 <output id="caseValue" for="casePwm">65%</output></label>
 <button id="caseApply">[[Apply||Применить]]</button></p>
+</fieldset>
 <fieldset>
 <legend>[[PWM range||Диапазон ШИМ]]</legend>
 <p><label>Min (%) <input id="caseMinimum" type="number" min="0" max="100" step="1" required></label>
@@ -201,6 +218,8 @@ const keyButtons = keys.map(([face, name, color, ink], index) => {
   return {button, mark};
 });
 const errors = {
+  caseThresholds:'[[Start must be below maximum.||Порог запуска должен быть ниже максимума.]]',
+  caseAuto:'[[Disable automatic fan control first.||Сначала отключите авторежим кулера корпуса.]]',
   pumpRunning:'[[Stop the pump before changing its control mode.||Выключите помпу перед сменой режима.]]',
   pwmFrequencyRunning:'[[Turn off this output before changing its frequency.||Выключите этот канал перед изменением частоты.]]',
   pwmFrequency:'[[Enter a whole number from 100 to 20000 Hz.||Введите целое число от 100 до 20000 Гц.]]',
@@ -239,6 +258,22 @@ function render(state) {
   byId('pumpApplied').textContent = '[[Applied||Фактически]] ' + state.pumpApplied + '%';
   renderFan('fans', 'pwm', 'value', state.fans, state.applied, state.pwm, state.minPwm, state.maxPwm);
   renderFan('caseFan', 'casePwm', 'caseValue', state.caseFan, state.caseApplied, state.casePwm, state.caseMinPwm, state.caseMaxPwm);
+  if (state.caseMode === 2 && !editing.has('casePwm')) {
+    byId('casePwm').value = state.caseRequestPwm;
+    byId('caseValue').textContent = state.caseRequestPwm + '%';
+  }
+  byId('caseRequest').textContent = state.caseMode === 2
+    ? '[[Manual / OUCC request||Запрос вручную / OUCC]] · ' + (state.caseRequestOn ? state.caseRequestPwm + '%' : '[[Off||Выкл]]') : '';
+  byId('caseTemperature').textContent = Number.isFinite(state.caseTemperatureC)
+    ? state.caseTemperatureC.toFixed(1) + ' °C' : '[[No reading||Нет показаний]]';
+  byId('caseMode').textContent = byId('caseControl').options[state.caseMode].textContent;
+  byId('caseManual').disabled = state.caseMode === 1;
+  if (!editing.has('caseTemp')) {
+    byId('caseControl').value = state.caseMode;
+    showCaseHint();
+    byId('caseStartC').value = state.caseStartC;
+    byId('caseFullC').value = state.caseFullC;
+  }
   renderRange('fans', state.minPwm, state.maxPwm);
   renderRange('case', state.caseMinPwm, state.caseMaxPwm);
   renderFrequency('fans', state.fans || !state.fansPwmReady, state.fansFrequencyHz);
@@ -331,6 +366,7 @@ async function request(command) {
     }
   } catch (error) {
     byId('notice').textContent = command ? error.message : '[[Lost connection to the controller.||Связь с контроллером потеряна.]]';
+    if (!command) byId('caseTemperature').textContent = '—';
   } finally {
     busy = false;
     buttons.forEach(button => button.disabled = false);
@@ -354,6 +390,32 @@ function bindSlider(input, output, apply, command) {
     request(command + ' ' + byId(input).value);
   };
 }
+function showCaseHint() {
+  const mode = byId('caseControl').value;
+  byId('caseHint').textContent = [
+    '[[Control via web, encoder or OUCC.||Управление через Web, энкодер или OUCC.]]',
+    '[[Temperature sets PWM. Missing readings select maximum duty.||ШИМ задаёт датчик. Без показаний включается максимум.]]',
+    '[[Higher PWM wins. Off clears the manual request. Temperature can keep the fan running. Missing readings select maximum duty.||Выбирается больший ШИМ. Выключение снимает ручной запрос. Датчик может оставить обдув включённым. Без показаний включается максимум.]]'
+  ][mode];
+}
+for (const field of ['caseControl','caseStartC','caseFullC']) {
+  byId(field).oninput = () => {
+    editing.add('caseTemp');
+    showCaseHint();
+  };
+}
+byId('caseTempApply').onclick = () => {
+  const start = byId('caseStartC'), full = byId('caseFullC');
+  if (!start.reportValidity() || !full.reportValidity()) return;
+  if (start.valueAsNumber >= full.valueAsNumber) {
+    byId('tempError').textContent = errors.caseThresholds;
+    return;
+  }
+  byId('tempError').textContent = '';
+  editing.delete('caseTemp');
+  editing.delete('casePwm');
+  request(['casetemp', byId('caseControl').value, start.valueAsNumber, full.valueAsNumber].join(' '));
+};
 byId('simulateFlow').onchange = event => {
   const enabled = event.target.checked;
   event.target.checked = !enabled;

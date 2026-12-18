@@ -27,7 +27,8 @@
 #if CWC_LEGACY
 #define CWC_VERSION "1.4.0-legacy"
 #else
-#define CWC_VERSION "1.8.1"
+#define CWC_VERSION "1.9.0"
+#include <DHT.h>
 #include <mbedtls/base64.h>
 #include <mbedtls/pkcs5.h>
 #endif
@@ -250,6 +251,55 @@ void updateFan(Fan &fan, uint32_t now) {
     }
     writePwm(fan, fan.maximum - ((fan.maximum - target) * rampElapsed) / rampMs);
 }
+
+#if !CWC_LEGACY
+DHT enclosureSensor(config::enclosureDht11, DHT11);
+int enclosureDeciC = -1;
+enum class CaseMode : uint8_t { Standard, Sensor, Combined };
+CaseMode caseMode = CaseMode::Standard;
+bool caseRequestOn = false, thermalDemand = false;
+uint8_t caseRequestPwm = config::caseDefault;
+uint8_t caseStartC = 30, caseFullC = 45;
+
+int thermalDuty() {
+    if (caseMode == CaseMode::Standard || enclosureDeciC < 0) {
+        thermalDemand = false;
+        return caseMode == CaseMode::Standard ? 0 : enclosure.maximum;
+    }
+    const int start = caseStartC * 10, full = caseFullC * 10;
+    thermalDemand = enclosureDeciC >= start - (thermalDemand ? 10 : 0);
+    if (!thermalDemand) return 0;
+    if (enclosureDeciC >= full) return enclosure.maximum;
+    const int low = max(1, int(enclosure.minimum));
+    return low + (enclosure.maximum - low) * max(0, enclosureDeciC - start) / (full - start);
+}
+
+void controlEnclosure() {
+    if (!enclosure.ready || uploadLocked) return;
+    caseRequestPwm = constrain(caseRequestPwm, enclosure.minimum, enclosure.maximum);
+    const int thermal = thermalDuty();
+    const bool manual = caseMode != CaseMode::Sensor && caseRequestOn;
+    const bool on = manual || thermal > 0;
+    const int target = on ? max(thermal, manual ? int(caseRequestPwm) : 0) : caseRequestPwm;
+    setFanTarget(enclosure, target);
+    setFan(enclosure, on);
+}
+
+void requestEnclosure(bool on, uint8_t duty) {
+    caseRequestOn = on;
+    caseRequestPwm = duty;
+    controlEnclosure();
+}
+
+void updateEnclosureSensor(uint32_t now) {
+    static uint32_t lastRead;
+    if (emulation || uploadLocked || now - lastRead < 2500) return;
+    lastRead = now;
+    const float temperature = enclosureSensor.readTemperature();
+    enclosureDeciC = temperature >= 0 && temperature <= 50 ? int(temperature * 10 + 0.5f) : -1;
+    controlEnclosure();
+}
+#endif
 
 void startPumpDrive() {
     setFan(pumpDrive, true);
@@ -545,6 +595,25 @@ const char *parseIrSend(const String &args) {
 // Both interfaces use the same commands and update the same outputs.
 const char *execute(const String &command) {
 #if !CWC_LEGACY
+    if (command.startsWith("casetemp ")) {
+        const int split = command.indexOf(' ', 11);
+        uint8_t start, full;
+        if (split < 0 || command[9] < '0' || command[9] > '2' || command[10] != ' ' ||
+            !parseNumber(command.substring(11, split), 49, start) ||
+            !parseNumber(command.substring(split + 1), 50, full) || start >= full) return "caseThresholds";
+        const CaseMode mode = CaseMode(command[9] - '0');
+        if (mode != CaseMode::Standard && !enclosure.ready) return "pwm";
+        const uint32_t settings = (uint32_t(mode) << 16) | (start << 8) | full;
+        if (!storageReady || storage.putUInt("caseTemp", settings) != sizeof(settings)) return "storage";
+        if (mode == CaseMode::Sensor) caseRequestOn = false;
+        caseMode = mode;
+        caseStartC = start;
+        caseFullC = full;
+        controlEnclosure();
+        return nullptr;
+    }
+    if (caseMode == CaseMode::Sensor && (command == "case on" || command == "case off" ||
+                     command.startsWith("casepwm "))) return "caseAuto";
     if (command == "flow simulation on" || command == "flow simulation off") {
         const bool enabled = command.endsWith(" on");
         if (simulateFlow == enabled) return nullptr;
@@ -590,6 +659,12 @@ const char *execute(const String &command) {
         Fan &fan = command.startsWith("fans") ? radiator : enclosure;
         const bool on = command.endsWith(" on");
         if (on && !fan.ready) return "pwm";
+#if !CWC_LEGACY
+        if (&fan == &enclosure) {
+            requestEnclosure(on, caseRequestPwm);
+            return nullptr;
+        }
+#endif
         setFan(fan, on);
         return nullptr;
     }
@@ -692,6 +767,7 @@ const char *execute(const String &command) {
         fan.minimum = minimum;
         fan.maximum = maximum;
         setFanTarget(fan, fan.target);
+        if (&fan == &enclosure) controlEnclosure();
         return nullptr;
     }
 #endif
@@ -699,6 +775,12 @@ const char *execute(const String &command) {
         (command.startsWith("casepwm ") && parseNumber(command.substring(8), 100, value))) {
         Fan &fan = command.startsWith("pwm ") ? radiator : enclosure;
         if (!fan.ready) return "pwm";
+#if !CWC_LEGACY
+        if (&fan == &enclosure) {
+            requestEnclosure(caseRequestOn, value);
+            return nullptr;
+        }
+#endif
         setFanTarget(fan, value);
         return nullptr;
     }
@@ -731,6 +813,13 @@ String statusJson() {
     json += String(",\"pumpMode\":\"") + pumpModeName() + "\"";
 #if !CWC_LEGACY
     json += ",\"oledRotation\":" + String(oledFrame.rotation);
+    json += ",\"caseTemperatureC\":";
+    json += enclosureDeciC < 0 ? String("null") : String(enclosureDeciC / 10.0f, 1);
+    json += ",\"caseMode\":" + String(uint8_t(caseMode));
+    json += ",\"caseRequestPwm\":" + String(caseRequestPwm);
+    json += caseRequestOn ? ",\"caseRequestOn\":true" : ",\"caseRequestOn\":false";
+    json += caseMode == CaseMode::Sensor ? ",\"caseAuto\":true" : ",\"caseAuto\":false";
+    json += ",\"caseStartC\":" + String(caseStartC) + ",\"caseFullC\":" + String(caseFullC);
     json += ",\"flowMeasured\":false";
     json += simulateFlow ? ",\"simulateFlow\":true" : ",\"simulateFlow\":false";
     json += ",\"pumpFrequencyHz\":" + String(pumpDrive.frequencyHz);
@@ -927,6 +1016,17 @@ void setup() {
     }
 
 #if !CWC_LEGACY
+    if (!emulation) enclosureSensor.begin();
+    if (storageReady) {
+        const uint32_t saved = storage.getUInt("caseTemp", 0);
+        const uint8_t start = saved >> 8, full = saved;
+        if (start < full && full <= 50 && (saved >> 16) <= 2) {
+            caseStartC = start;
+            caseFullC = full;
+            caseMode = CaseMode(saved >> 16);
+        }
+    }
+    controlEnclosure();
     loadWebIdentity();
     Serial.printf("CWC " CWC_VERSION " Web user: %s\nAccess key: %s\n", identity.user, accessKey);
 #else
@@ -953,6 +1053,7 @@ void loop() {
     updatePanel(now);
     updateIr();
 #if !CWC_LEGACY
+    updateEnclosureSensor(now);
     serialWebRecovery();
 #endif
     tickDevice();

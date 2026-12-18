@@ -2,13 +2,21 @@
 #include "oled_canvas.h"
 
 extern char bleKey[17];
+extern bool blePaused, authorized;
+extern BLEServer *bleServer;
+extern uint32_t session;
+bool setBlePaused(bool paused);
+bool restoreBleDefaults();
 IPAddress activeIP();
+bool stationOnline();
 void recoverNetwork();
 
 OledCanvas oledFrame;
 uint8_t oledSent[sizeof(oledFrame.bytes)] = {};
 bool oledReady = false;
 bool panelEdit = false, panelMenu = false, panelCaseFan = false;
+enum class BleMenu { Closed, Controls, ConfirmReset, Error, Done };
+BleMenu bleMenu = BleMenu::Closed;
 uint8_t panelZone = 0, panelMenuItem = 0, encoderState = 0;
 
 Fan &panelFan() { return panelCaseFan ? enclosure : radiator; }
@@ -43,14 +51,60 @@ bool setPanelRotation(uint8_t layout) {
     return true;
 }
 
-void drawPanelMenu() {
-    const char *layout[] = {"LAYOUT H", "LAYOUT V1", "LAYOUT V2"};
-    const char *options[] = {layout[oledFrame.rotation], panelCaseFan ? "FAN CASE" : "FAN RAD", "BACK"};
-    oledFrame.center(oledFrame.width()/2, 4, "SETTINGS");
-    for (unsigned i = 0; i < 3; ++i) {
-        const int y = 16 + 14*i;
+void drawOptions(const char *title, const char *const options[], unsigned count) {
+    oledFrame.center(oledFrame.width()/2, 4, title);
+    for (unsigned i = 0; i < count; ++i) {
+        const int y = 16 + 12*i;
         if (panelMenuItem == i) oledFrame.box(0, y, oledFrame.width(), 12);
         oledFrame.center(oledFrame.width()/2, y+2, options[i]);
+    }
+}
+
+void drawPanelMenu() {
+    if (bleMenu == BleMenu::Controls) {
+        const char *actions[] = {blePaused ? "TURN ON" : "TURN OFF", "RESET BLE", "BACK"};
+        return drawOptions("BLUETOOTH", actions, 3);
+    }
+    if (bleMenu == BleMenu::ConfirmReset) {
+        const char *actions[] = {"CANCEL", "RESET"};
+        drawOptions("RESET BLE?", actions, 2);
+        oledFrame.center(oledFrame.width()/2, 45, "RESET KEY");
+        oledFrame.center(oledFrame.width()/2, 55, "+ BLE ON");
+        return;
+    }
+    if (bleMenu == BleMenu::Error || bleMenu == BleMenu::Done) {
+        const char *actions[] = {"OK"};
+        return drawOptions(bleMenu == BleMenu::Done ? "BLE RESET" : "BLE ERROR", actions, 1);
+    }
+    const char *layout[] = {"LAYOUT H", "LAYOUT V1", "LAYOUT V2"};
+    const char *options[] = {layout[oledFrame.rotation], panelCaseFan ? "FAN CASE" : "FAN RAD", "BLUETOOTH", "BACK"};
+    drawOptions("SETTINGS", options, 4);
+}
+
+void drawBluetooth(int x, int y) {
+    if (!bleServer || blePaused) {
+        oledFrame.text(x,y,"OFF");
+        return;
+    }
+    const uint8_t rows[] = {4, 6, 21, 14, 21, 6, 4};
+    for (int row = 0; row < 7; ++row) {
+        for (int col = 0; col < 5; ++col)
+            if (rows[row] & (16 >> col)) oledFrame.pixel(x+col, y+row);
+    }
+    const uint32_t link = connection.load();
+    if (link & 1) oledFrame.text(x+8, y, authorized && session == link ? "+" : "?");
+}
+
+void drawWifi(int x, int y) {
+    if (stationOnline()) {
+        const uint16_t arcs[] = {0x07c, 0x183, 0, 0x038, 0x044, 0, 0x010};
+        for (int row = 0; row < 7; ++row)
+            for (int col = 0; col < 9; ++col)
+                if (arcs[row] & (1 << col)) oledFrame.pixel(x+1+col, y+row);
+    } else if (WiFi.getMode() & WIFI_AP) {
+        oledFrame.text(x,y,"AP");
+    } else {
+        oledFrame.text(x+3,y,"X");
     }
 }
 
@@ -76,63 +130,62 @@ void drawPanelStatus(uint32_t now) {
     Fan &fan = panelFan();
     const bool fanEdit = panelEdit && panelZone == 1;
     const bool pumpEdit = panelEdit && panelZone == 2;
-    snprintf(pwm, sizeof(pwm), "%u%%", unsigned(fanEdit ? fan.target : fan.applied));
+    snprintf(pwm, sizeof(pwm), "%u%%", unsigned(fanEdit ? (panelCaseFan ? caseRequestPwm : fan.target) : fan.applied));
     if (pumpUsesPwm() && (pumpOn || pumpEdit))
         snprintf(pump, sizeof(pump), "%u%%", unsigned(pumpEdit ? pumpDrive.target : pumpDrive.applied));
     else
         strcpy(pump, pumpOn ? "ON" : "OFF");
 
     unsigned fanPhase = fan.applied ? now/110 : 0, dropPhase = now/125;
+    const char *fanLabel = "FAN";
+    if (panelCaseFan) {
+        fanLabel = caseMode == CaseMode::Combined ? "MIX" : caseMode == CaseMode::Sensor ? "AUTO" : "CASE";
+    }
+    char temperature[8] = "-- C";
+    if (enclosureDeciC >= 0)
+        snprintf(temperature, sizeof(temperature), "%d.%dC", enclosureDeciC/10, enclosureDeciC%10);
     if (!vertical) {
-        if (panelZone == 0) fb.box(0,0,128,18);
-        fb.text(3,2,ip);
-        fb.text(95,2,uptime);
-        fb.text(3,10,"BLE");
-        fb.text(27,10,key);
-        fb.box(0,19,63,45);
-        fb.box(65,19,63,45);
-        if (panelZone == 1) fb.text(55,21,">");
-        if (panelZone == 2) fb.text(120,21,">");
-        fb.text(4,21,panelCaseFan ? "CASE" : "FAN");
-        fb.text(69,21,"PUMP");
-        if (fanEdit) fb.text(35,21,"SET");
-        if (pumpEdit) fb.text(105,21,"SET");
-        fb.fan(31,40,fanPhase);
-        fb.drop(96,28,pumpOn,dropPhase);
-        fb.center(31,55,pwm);
-        fb.center(96,55,pump);
+        if (panelZone == 0) fb.box(0,0,128,28);
+        fb.text(3,1,ip);
+        fb.text(96,1,uptime);
+        fb.text(3,9,"KEY");
+        fb.text(27,9,key);
+        drawBluetooth(4,18);
+        drawWifi(30,18);
+        fb.text(57,18,"CASE");
+        fb.text(87,18,temperature);
+        fb.box(0,29,63,35);
+        fb.box(65,29,63,35);
+        if (panelZone == 1) fb.text(55,31,">");
+        if (panelZone == 2) fb.text(120,31,">");
+        fb.fan(14,46,fanPhase);
+        fb.drop(79,35,pumpOn,dropPhase);
+        fb.text(29,35,fanEdit ? "SET" : fanLabel);
+        fb.text(94,35,pumpEdit ? "SET" : "PUMP");
+        fb.text(29,48,pwm);
+        fb.text(94,48,pump);
     } else {
-        if (panelZone == 0) fb.box(0,0,64,48);
+        if (panelZone == 0) fb.box(0,0,64,58);
         fb.text(2,2,uptime);
         fb.text(38,2,"MENU");
-        if (strlen(ip) > 10) {
-            char *split = strchr(ip,'.');
-            if (split) split = strchr(split+1,'.');
-            if (split) {
-                char first[16];
-                const size_t length = split - ip;
-                memcpy(first, ip, length);
-                first[length] = 0;
-                fb.text(2,10,first);
-                fb.text(2,18,split);
-            }
-        } else fb.text(2,10,ip);
-        fb.text(2,26,"BLE");
-        if (strlen(key) > 8) fb.text(2,40,key+8);
+        if (uint32_t(address)) fb.portraitIp(13, ip);
+        else fb.center(32,13,ip);
+        drawBluetooth(2,26);
+        drawWifi(49,26);
+        if (strlen(key) > 8) fb.text(8,42,key+8);
         key[8] = 0;
-        fb.text(2,33,key);
-        fb.box(0,49,64,37);
-        fb.box(0,88,64,40);
-        if (panelZone == 1) fb.text(56,55,">");
-        if (panelZone == 2) fb.text(56,95,">");
-        fb.fan(15,67,fanPhase);
-        fb.text(31,55,panelCaseFan ? "CASE" : "FAN");
-        fb.text(31,65,pwm);
-        if (fanEdit) fb.text(31,75,"SET");
-        fb.drop(15,94,pumpOn,dropPhase);
-        fb.text(31,95,"PUMP");
-        fb.text(31,105,pump);
-        if (pumpEdit) fb.text(31,115,"SET");
+        fb.text(8,34,key);
+        fb.center(32,50,temperature);
+        fb.box(0,59,64,34);
+        fb.box(0,94,64,34);
+        if (panelZone == 1) fb.text(56,62,">");
+        if (panelZone == 2) fb.text(56,97,">");
+        fb.fan(15,76,fanPhase);
+        fb.text(30,66,fanEdit ? "SET" : fanLabel);
+        fb.text(30,79,pwm);
+        fb.drop(15,99,pumpOn,dropPhase);
+        fb.text(30,101,pumpEdit ? "SET" : "PUMP");
+        fb.text(30,114,pump);
     }
 }
 
@@ -159,21 +212,48 @@ void flushPanelChunk() {
 }
 
 void turnPanel(int direction) {
-    if (panelMenu) panelMenuItem = (panelMenuItem + 3 + direction) % 3;
+    if (panelMenu) {
+        const int count = bleMenu == BleMenu::Closed ? 4 : bleMenu == BleMenu::Controls ? 3 :
+                          bleMenu == BleMenu::ConfirmReset ? 2 : 1;
+        panelMenuItem = (panelMenuItem + count + direction) % count;
+    }
     else if (!panelEdit) panelZone = (panelZone + 3 + direction) % 3;
     else if (panelZone == 1 || (panelZone == 2 && pumpUsesPwm())) {
+        if (panelZone == 1 && panelCaseFan) {
+            requestEnclosure(caseRequestOn, constrain(int(caseRequestPwm) + 5*direction, 0, 100));
+            return;
+        }
         Fan &drive = panelZone == 1 ? panelFan() : pumpDrive;
         setFanTarget(drive, constrain(int(drive.target) + 5*direction, 0, 100));
     }
 }
 
 void clickPanel() {
+    if (!panelMenu && panelZone == 1 && panelCaseFan && caseMode == CaseMode::Sensor) return;
     if (panelMenu) {
-        if (panelMenuItem == 0) {
+        if (bleMenu == BleMenu::Controls) {
+            if (panelMenuItem == 0) {
+                if (setBlePaused(!blePaused)) {
+                    bleMenu = BleMenu::Closed;
+                    panelMenu = false;
+                } else bleMenu = BleMenu::Error;
+            } else if (panelMenuItem == 1) {
+                bleMenu = BleMenu::ConfirmReset;
+                panelMenuItem = 0;
+            } else bleMenu = BleMenu::Closed;
+        } else if (bleMenu != BleMenu::Closed) {
+            if (bleMenu == BleMenu::ConfirmReset && panelMenuItem == 1)
+                bleMenu = restoreBleDefaults() ? BleMenu::Done : BleMenu::Error;
+            else bleMenu = BleMenu::Controls;
+            panelMenuItem = 0;
+        } else if (panelMenuItem == 0) {
             setPanelRotation((oledFrame.rotation + 1) % 3);
         } else if (panelMenuItem == 1) {
             panelCaseFan = !panelCaseFan;
             if (storageReady) storage.putBool("oledCaseFan", panelCaseFan);
+        } else if (panelMenuItem == 2) {
+            bleMenu = BleMenu::Controls;
+            panelMenuItem = 0;
         } else panelMenu = false;
     } else if (panelEdit) panelEdit = false;
     else if (panelZone == 0) { panelMenu = true; panelMenuItem = 0; }
@@ -183,6 +263,7 @@ void clickPanel() {
 
 void updatePanel(uint32_t now) {
     if (emulation) return;
+    if (panelZone == 1 && panelCaseFan && caseMode == CaseMode::Sensor) panelEdit = false;
     static const int8_t steps[16] = {0, 1, -1, 0, -1, 0, 0, 1, 1, 0, 0, -1, 0, -1, 1, 0};
     static int8_t movement = 0;
     const uint8_t next = readEncoder();
@@ -204,7 +285,11 @@ void updatePanel(uint32_t now) {
         else if (pressed) {
             pressed = false;
             if (now - pressedAt < 650) clickPanel();
-            else if (!panelMenu && panelZone == 1 && panelFan().ready) setFan(panelFan(), !panelFan().on);
+            else if (!panelMenu && panelZone == 1 && panelFan().ready && !(panelCaseFan && caseMode == CaseMode::Sensor))
+            {
+                if (panelCaseFan) requestEnclosure(!caseRequestOn, caseRequestPwm);
+                else setFan(radiator, !radiator.on);
+            }
             else if (!panelMenu && panelZone == 2) setPump(!pumpOn);
         }
     }

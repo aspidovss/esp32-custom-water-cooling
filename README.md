@@ -1,4 +1,4 @@
-# ESP32 Custom Water Cooling · Standard 1.8.1
+# ESP32 Custom Water Cooling · Standard 1.9.0
 
 [Русская версия](README.ru.md) · [Wiring diagram](wiring.svg) · [Relay connections](wiring-relay.svg) · [Enclosure models](STL/)
 
@@ -34,6 +34,14 @@ For the Mk1 profile, see the [Legacy installation guide](README-Legacy.md) and [
 On the home page choose **Show Bluetooth key** to see the key used by OUWCC. If a separate BLE key is configured, the page shows that key. The key is hidden again after 30 seconds or when you leave the tab.
 
 Choose **Reset settings** in the menu to open the factory reset section. The reset requires typing RESET, erases stored settings and reboots the controller with outputs off. For web-login recovery alone, use the USB command RESET WEB described below.
+
+## Enclosure temperature
+
+Choose **Standard** for direct control, **Temperature sensor** for local automatic operation, or **Combined** to use the higher of the temperature demand and the latest web, encoder or OUCC request. In Combined mode Off clears the manual request while thermal control continues. The OLED shows the enclosure temperature, Bluetooth and Wi-Fi status. AP indicates access point mode and X indicates offline.
+
+Connect a 3.3 V DHT11 module to GPIO14. **Cooling controls → Enclosure fan** shows the temperature every 2.5 seconds. Manual control is the default. To enable automatic control, enter two whole degrees from 0 to 50, with start below maximum, select **Temperature sensor** and save.
+
+The fan starts at 30 °C and reaches the configured maximum at 45 °C by default. After startup, PWM varies linearly between the saved limits with a floor of 1% in auto mode. The fan stops below the start threshold minus 1 °C. Missing readings, including startup and emulation, select maximum duty in auto mode. The controller stores both thresholds and the mode. Switch back to manual before using direct fan commands. [OUWCC temperature telemetry](OUWCC-1.2.md#enclosure-temperature-in-standard-190)
 
 ## Fan PWM ranges · 1.5.0
 
@@ -83,7 +91,7 @@ python .\cwc_wifi.py
 
 Add --client-only to disable the access point after a successful connection. The [OUWCC developer guide](OUWCC-1.2.md) describes Windows rediscovery and the encrypted provisioning protocol.
 
-## Install Standard 1.8.1
+## Install Standard 1.9.0
 
 | Build | First installation | Web update |
 |---|---|---|
@@ -104,7 +112,7 @@ Set-Location esp32-custom-water-cooling
 $pio = "$env:USERPROFILE\.platformio\penv\Scripts\pio.exe"
 ```
 
-**Upgrading from CWC 1.0 with a single application partition?** Migrate to Standard 1.8.1 over USB first. The migration script backs up the old flash and moves the access key and IR records to the new storage location. Use the PlatformIO Python environment from the project root and replace `COM3` with your port. Skip this step on a blank board or a board already using the dual-slot layout.
+**Upgrading from CWC 1.0 with a single application partition?** Migrate to Standard 1.9.0 over USB first. The migration script backs up the old flash and moves the access key and IR records to the new storage location. Use the PlatformIO Python environment from the project root and replace `COM3` with your port. Skip this step on a blank board or a board already using the dual-slot layout.
 
 ```powershell
 & "$env:USERPROFILE\.platformio\penv\Scripts\python.exe" .\migrate_usb.py COM3 hardware
@@ -160,6 +168,7 @@ Click the fan or PWM pump zone to adjust its target in 5-point steps within the 
 |---|---|
 | 25 / 26 | Pump relay IN1 / radiator relay IN2, active low |
 | 27 / 23 | Radiator / enclosure MOSFET PWM inputs, 1 kHz by default |
+| 14 | Enclosure DHT11 DATA (D14/S). Connect VCC to 3V3 and GND to common ground on a 3.3 V compatible module. |
 | 32 / 33 | IR receiver OUT / transmitter DAT |
 | 21 / 22 | SSD1306 OLED SDA / SCL, 128 × 64, address `0x3C` |
 | 18 / 19 / 13 | Encoder A / B / push button |

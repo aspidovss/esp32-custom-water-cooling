@@ -1,4 +1,16 @@
-# OUWCC developer guide · CWC Standard 1.8.1
+# OUWCC developer guide · CWC Standard 1.9.0
+
+## Enclosure temperature in Standard 1.9.0
+
+After login, check the firmware version in `0x48` (1.9.0 replies `FE 48 01 01 09 00 FF EF`). For 1.9.0 or later send `FE 4E 00 00 00 00 00 EF`. Process the reply and subsequent change notifications identically. Query again after reconnecting.
+
+`FE 4E flags tempLo tempHi startC fullC EF`
+
+- Bit 0 indicates a valid DHT11 sample. Decode unsigned little-endian tenths of a degree Celsius. When invalid or 0xFFFF, display “Unavailable”. A valid zero is 0 °C. Clear cached readings on disconnect.
+- Decode mode as `(flags >> 1) & 3`. Standard (0) accepts direct commands. Sensor (1) disables manual controls and rejects 0x40 with `FE 7F 40 08 00 00 00 EF`. Refresh 0x4E on that error. Combined (2) accepts 0x40 and uses the higher demand. Off clears the manual request only. In combined mode 0x43 reports the effective target and applied PWM. Keep the requested value separate to avoid feeding thermal demand back into 0x40. Missing readings select maximum duty in both sensor modes.
+- Bytes 5 and 6 are whole-degree start and maximum thresholds. Configure them in Cooling controls → Enclosure fan. The ESP32 samples every 2.5 seconds and sends changes only. In auto mode missing readings select the configured maximum.
+
+Example `FE 4E 03 5E 01 1E 2D EF` reports 35.0 °C, automatic control, 30 °C start and 45 °C maximum. `FE 4E 02 FF FF 1E 2D EF` means automatic control with no valid reading.
 
 This guide covers Windows rediscovery, BLE session recovery and encrypted Wi-Fi provisioning. It supplements the [CWC protocol reference](CWC1.0.md). All documentation was generated with AI. The controller protocol was developed using information obtained by reverse engineering the original firmware.
 

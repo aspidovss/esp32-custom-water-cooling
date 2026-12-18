@@ -40,6 +40,8 @@ summary{cursor:pointer;color:#076c69;padding:.6rem 0}#loginForm label{display:bl
 <p id="bleLink">[[Checking…||Проверка…]]</p><small id="bleCounters"></small>
 <p id="bleAccess"></p>
 <button id="bleDisconnect">[[Disconnect||Разорвать соединение]]</button>
+<button id="bleResume" hidden>[[Resume BLE||Возобновить BLE]]</button>
+<small>[[Disconnect pauses new connections until you resume BLE here or restart the controller.||После отключения новые подключения приостановлены до нажатия «Возобновить BLE» или перезапуска контроллера.]]</small>
 <details><summary>[[Bluetooth key and reset||Ключ и сброс Bluetooth]]</summary>
 <label>[[New BLE key||Новый ключ BLE]]<input type="password" id="bleSecret" autocomplete="new-password" maxlength="16" placeholder="[[16 characters: 0–9, a–f, A–F||16 символов 0–9, a–f, A–F]]"></label>
 <button id="bleSave">[[Save BLE key||Сохранить ключ BLE]]</button>
@@ -109,7 +111,10 @@ async function refresh(){
  if(!info){el('mode').value=v.mode;el('username').value=v.webUser;}
  info=v;
  const b=JSON.parse(await api('ble'));
- el('bleLink').textContent=b.name+' · '+(b.connected?'[[connected||подключено]]':b.advertising?'[[waiting for a client||ожидание подключения]]':'[[starting advertising||запуск объявления]]')+
+ el('bleResume').hidden=!b.paused;
+ el('bleDisconnect').hidden=!!b.paused;
+ if(b.paused)el('bleLink').textContent=b.name+' · '+(b.connected?'[[disconnecting||отключение]]':'[[disconnected · BLE paused||отключено · BLE на паузе]]');
+ else el('bleLink').textContent=b.name+' · '+(b.connected?'[[connected||подключено]]':b.advertising?'[[waiting for a client||ожидание подключения]]':'[[starting advertising||запуск объявления]]')+
    (b.profile==='CWC'&&b.connected?(b.authorized?' [[· signed in||· вход выполнен]]':' [[· waiting for key||· ожидается ключ]]'):'');
  el('bleCounters').textContent='[[Received:||Получено:]] '+b.rx+' [[· Notifications:||· Уведомления:]] '+b.tx+ ' [[· Advertising errors:||· Ошибки объявления:]] '+b.advErrors+' [[· Dropped:||· Потери:]] '+b.dropped+' [[· Key or setup errors:||· Ошибки ключа или настройки:]] '+b.rejected+
    (b.age>=0&&b.opcode?' [[· Last code 0x||· Последний код 0x]]'+b.opcode.toString(16).padStart(2,'0')+', '+b.age+' [[s ago||с назад]]':'');
@@ -140,6 +145,10 @@ action('oledApply',async()=>{
   el('oledStatus').textContent='[[Orientation saved.||Ориентация сохранена.]]';
  }finally{field.disabled=false}
 });
+action('bleResume',async()=>{
+ await api('ble',{action:'resume'});
+ say('[[BLE connections enabled.||Подключения BLE разрешены.]]');
+});
 for(const [id,op] of [['bleDisconnect','disconnect'],['bleReset','reset'],['bleSave','key']]) action(id,async()=>{
  const data={action:op};
  if(op==='key'){
@@ -147,7 +156,8 @@ for(const [id,op] of [['bleDisconnect','disconnect'],['bleReset','reset'],['bleS
   if(!/^[a-fA-F0-9]{16}$/.test(data.key))throw Error('[[Enter 16 hexadecimal characters||Введите 16 шестнадцатеричных символов]]');
  }
  if(!confirm((op==='reset'?'[[Restore the original Bluetooth key?||Вернуть исходный ключ Bluetooth?]] ':op==='key'?'[[Replace the Bluetooth key?||Заменить ключ Bluetooth?]] ':'')+'[[This will disconnect Bluetooth.||Соединение BLE будет прервано.]]'))return;
- await api('ble',data);el('bleSecret').value='';say('[[Done. Select the device again to reconnect.||Готово. Для подключения заново выберите устройство.]]');
+ await api('ble',data);el('bleSecret').value='';
+ say(op==='disconnect'?'[[Disconnect requested.||Запрошено отключение.]]':'[[Done.||Готово.]]');
 });
 action('scan',async()=>{
  say('[[Scanning…||Поиск сетей…]]');let s;
